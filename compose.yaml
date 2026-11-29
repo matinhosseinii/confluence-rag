@@ -11,6 +11,10 @@ x-backend-environment: &backend-environment
   MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env}
   MINIO_SECURE: ${MINIO_SECURE:-false}
   MINIO_BUCKET: ${MINIO_BUCKET:-mock-kb-private}
+  PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
+  SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-28800}
+  SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+  TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173","http://localhost:8000","http://127.0.0.1:8000"]}
 
 services:
   db:

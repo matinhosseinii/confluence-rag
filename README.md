@@ -1,9 +1,9 @@
 # Mock KB
 
 Synthetic local MVP for a Persian RTL knowledge base, following
-`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Only milestone 1 is implemented:
-infrastructure and a status screen. This is not a production deployment.
-Authentication, domain tables, content APIs, attachments, and RAG are absent.
+`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–2 provide infrastructure, a status screen, and backend authentication
+and user management. This is not a production deployment. Content APIs,
+attachments, and RAG are absent. Commit 2 code and tests have not been executed.
 
 ## Local setup (Bash / Linux, including AlmaLinux 9.9 x86_64)
 
@@ -121,9 +121,9 @@ are configured. Local MinIO root credentials are used only by the backend.
 
 The `migrate` service is an opt-in, one-shot command, with no restart policy.
 It exits after `alembic upgrade head`; API startup never runs migrations or
-creates schema. The versions directory is intentionally empty at this milestone;
-no domain tables or artificial baseline revision are defined. Alembic may
-initialize its own version tracking table when invoked.
+creates schema. Revision `0001_auth` explicitly creates only users, groups, user_groups, sessions,
+and service_accounts, plus the native PostgreSQL user_role enum. Downgrade removes
+these tables and enum. Application startup never creates schema.
 
 Future ORM modules must be imported in `backend/app/db/base.py` so Alembic sees
 their metadata. Both Alembic and request-scoped SQLAlchemy sessions use the same
@@ -169,7 +169,7 @@ migration step, inspect Alembic tracking before and after restart:
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "TABLE alembic_version;"'
 ```
 
-With no revisions, the table may be empty. To verify MinIO storage persistence without introducing a bucket or anonymous
+After migration, expect revision `0001_auth`. To verify MinIO storage persistence without introducing a bucket or anonymous
 access, create a harmless marker in the data volume and check it after container
 recreation (the marker is retained):
 
@@ -186,3 +186,118 @@ not backups. No backup automation is provided for this synthetic MVP.
 Changing `POSTGRES_PASSWORD` after initialization does not change the existing
 database user's password; coordinate database credential changes yourself.
 Do not delete volumes as a troubleshooting shortcut if their data matters.
+
+
+## Commit 2 authentication and administration
+
+Dependency change approved for this milestone: `argon2-cffi>=23.1,<26` only.
+The high-level `PasswordHasher` uses Argon2id with 65536 KiB memory, three
+iterations, four lanes, a 32-byte hash and a random 16-byte salt. Successful
+login upgrades hashes if parameters change. Missing users perform dummy-hash
+verification and login failures use the same 401 response. Passwords default to
+at least 12 characters (`PASSWORD_MIN_LENGTH`, range 8–128); inputs are capped
+at 1024 characters. No password/token values are logged by application code.
+
+Session tokens have 256 bits of randomness; only SHA-256 hashes are persisted.
+Sessions expire absolutely after eight hours (`SESSION_TTL_SECONDS`, default
+28800); there is no sliding renewal. The `mock_kb_session` cookie has HttpOnly,
+SameSite=Strict and Path=/api/v1. Local HTTP uses Secure=false. For HTTPS set
+`SESSION_COOKIE_SECURE=true`, and configure exact HTTPS `TRUSTED_ORIGINS`.
+Compose passes these settings to backend and one-shot CLI containers. Roles,
+active status, and memberships come from PostgreSQL on each request. Logout,
+account disabling, and password changes revoke sessions; re-enabling does not
+restore them. Invalid, expired, revoked, and disabled sessions return 401.
+Already-authorized in-flight requests are not cancelled by concurrent changes.
+
+Login requires an exact allowlisted `Origin`; cross-site Fetch Metadata is
+rejected. No credentialed CORS is enabled. Login and GET `/api/v1/auth/me`
+return a CSRF token derived by domain-separated HMAC from the opaque session
+secret. The CSRF token cannot authenticate as a session. Subsequent unsafe
+requests, including logout, require both the trusted Origin and `X-CSRF-Token`.
+The token is bound to that session and is never stored as an authorization claim.
+Browser clients use same-origin `/api/v1` requests and obtain fresh CSRF state
+from `/auth/me` after reload. Login/me responses are marked no-store. CLI HTTP
+clients must explicitly send Origin too. No React login UI is implemented.
+
+All `/users`, `/groups`, and membership endpoints require a current admin role.
+Lists use `offset` (default 0) and `limit` (default 50, maximum 100). PATCH uses
+explicit allowed fields and rejects nulls and unknown fields. Membership PUT
+accepts `{"group_ids": ["UUID"]}` and transactionally replaces memberships;
+duplicates are deduplicated. Missing referenced resources return 404, uniqueness
+and restrictive FK conflicts return 409, invalid inputs return 422. Errors use
+`{"error":{"code":"...","message":"..."}}` without input/DB details.
+Group deletion removes membership rows transactionally; future permission FKs
+must remain restrictive so a conflict rolls the entire deletion back.
+
+### Explicit provisioning (run yourself)
+
+After rebuilding the backend with the approved dependency and applying the
+migration, provision the first administrator interactively. Password prompts
+use getpass; no password belongs in command arguments or shell history.
+
+```bash
+docker compose config --quiet
+docker compose build backend migrate
+docker compose up -d --wait db minio
+docker compose --profile tools run --rm migrate
+docker compose run --rm --no-deps backend python -m app.cli create-admin local-admin
+docker compose up -d --no-build --wait backend frontend
+```
+
+The bootstrap CLI serializes concurrent attempts and refuses if any admin
+already exists. Later administrators are created through the admin APIs.
+An administrator can disable or demote themselves; maintain another admin if
+needed. There is no password recovery or automated emergency recovery.
+
+Provision a dedicated read-only service credential explicitly:
+
+```bash
+docker compose run --rm --no-deps backend python -m app.cli create-service local-reader
+docker compose run --rm --no-deps backend python -m app.cli revoke-service local-reader
+```
+
+The first command prints the token exactly once after commit. Run only in a
+trusted terminal without transcript recording and store it securely. Only its
+SHA-256 hash is stored. Revocation sets is_active=false. A new unique name is
+required to provision another credential. `require_service` validates Bearer
+credentials and rejects unsafe methods; it is available for future read-only
+integration routes. There are no service-management or integration REST routes.
+Service credentials cannot authenticate browser sessions or admin APIs.
+
+### Verification and PostgreSQL tests (written, not executed)
+
+For manual HTTP checks use an interactive client which keeps cookies, sends
+`Origin: http://localhost:5173`, POSTs username/password to `/api/v1/auth/login`,
+and sends the returned CSRF token in `X-CSRF-Token` on writes. Avoid putting
+credentials into shell history. Verify `/auth/me`, admin user/group operations,
+logout, and rejection after logout. `/docs` lists explicit input/output schemas.
+
+The integration tests require a dedicated disposable PostgreSQL database owned
+by the test user with permission to create schemas. They create a unique schema,
+apply the real Alembic migration, exercise APIs and PostgreSQL constraints, then
+downgrade and remove only that test schema. Never supply a production database.
+SQLite is not used. Existing health tests still use isolated dependency probes.
+
+```bash
+# Build a development test image yourself.
+docker build --build-arg INSTALL_DEV=true -t mock-kb-backend-tests ./backend
+# Set this to an isolated test database reachable from the container network.
+read -r -s -p 'Disposable PostgreSQL test URL: ' TEST_DATABASE_URL
+export TEST_DATABASE_URL
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest
+unset TEST_DATABASE_URL
+```
+
+The PostgreSQL test suite skips if TEST_DATABASE_URL is absent. It covers login,
+cookie flags, token hashing, session invalidation, CSRF and origin checks,
+current-role/group changes, admin APIs, conflicts, membership rollback, service
+credential separation and revocation, FK constraints, and migration lifecycle.
+No tests, linters, formatters, installations, migrations, servers, containers,
+or commits were executed during implementation.
+
+Remaining limitations: no rate limiting or password recovery, no session cleanup
+job, no audit table until the later approved schema milestone, and no frontend
+authentication interface. Deployment assumes a trusted local host and trusted
+TLS termination when HTTPS is configured. Digest pinning of mirrored MinIO
+images does not establish upstream provenance. Behavior requires review and
+execution of the written tests before this milestone is treated as verified.

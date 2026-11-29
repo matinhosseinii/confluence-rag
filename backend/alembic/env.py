@@ -19,6 +19,12 @@ def run_migrations_offline():
 
 
 def run_migrations_online():
+    supplied = context.config.attributes.get("connection")
+    if supplied is not None:
+        context.configure(connection=supplied, target_metadata=target_metadata)
+        with context.begin_transaction():
+            context.run_migrations()
+        return
     engine = create_engine(get_settings().database_url, poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:

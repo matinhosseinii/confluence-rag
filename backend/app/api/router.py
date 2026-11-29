@@ -4,3 +4,8 @@ from app.api.routes.health import router as health_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(health_router)
+
+from app.api.routes.auth import router as auth_router
+from app.api.routes.administration import router as administration_router
+router.include_router(auth_router)
+router.include_router(administration_router)

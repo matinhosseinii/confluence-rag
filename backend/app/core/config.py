@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import SecretStr, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     minio_secret_key: SecretStr
     minio_secure: bool = False
     minio_bucket: str
+
+    password_min_length: int = Field(default=12, ge=8, le=128)
+    session_ttl_seconds: int = Field(default=28800, ge=60, le=604800)
+    session_cookie_secure: bool = False
+    trusted_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000", "http://127.0.0.1:8000"]
 
     @property
     def database_url(self) -> URL:
