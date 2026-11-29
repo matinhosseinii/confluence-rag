@@ -1,0 +1,12 @@
+:root {
+  font-family: Tahoma, Arial, sans-serif;
+  color: #233047;
+  background: #f5f6f8;
+  line-height: 1.9;
+  direction: rtl;
+}
+body { margin: 0; }
+main { max-width: 48rem; margin: 3rem auto; padding: 1.5rem; }
+h1 { font-size: 1.7rem; }
+h2 { font-size: 1.15rem; }
+section { background: white; border: 1px solid #d9dee6; padding: 1rem; border-radius: 0.4rem; }
