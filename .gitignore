@@ -17,3 +17,6 @@ htmlcov/
 
 # Locally downloaded MinIO binaries (no longer used by Compose)
 /infrastructure/binaries/
+
+# Operator-provided seed fonts (never committed)
+/infrastructure/seed-font/

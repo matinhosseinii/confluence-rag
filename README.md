@@ -1,8 +1,8 @@
 # Mock KB
 
 Synthetic local MVP for a Persian RTL knowledge base, following
-`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–6 provide infrastructure, a Persian RTL interface, backend authentication,
-user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 6 frontend code, tests and builds have not been executed.
+`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–7 provide infrastructure, a Persian RTL interface, backend authentication,
+user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 7 seed/reset code and tests have not been executed.
 
 ## Local setup (Bash / Linux, including AlmaLinux 9.9 x86_64)
 
@@ -771,3 +771,247 @@ installation and lockfile generation were not performed by the coding agent.
   and enabled empty restrictions. Confirm self-demotion/disable clears admin UI.
 
 Commit 6 is implemented in source only. No runtime verification is claimed.
+
+## Commit 7: synthetic Persian fixture dataset
+
+The explicit fixture tool creates **8 users, 3 groups, 4 spaces, 20 Markdown pages,
+and 5 valid Persian PDF attachments**. These are fixture counts, not total DB
+counts. All people, policies, dates, amounts and identifiers are fictional. The
+source inventory is `backend/app/seed/dataset.py`; evaluation data is
+`fixtures/evaluation.json` with 18 Persian cases and `fixtures/README.md`.
+No RAG consumer, prompt-injection detector or evaluation runner is implemented.
+
+| Username | Role | Groups |
+|---|---|---|
+| seed-admin | admin | none |
+| hr-editor | editor | HR |
+| hr-viewer | viewer | HR |
+| eng-editor | editor | Engineering |
+| eng-viewer-seed | viewer | Engineering |
+| project-editor | editor | Project Alpha |
+| project-viewer | viewer | Project Alpha |
+| cross-viewer | viewer | HR + Engineering |
+
+All accounts start active. They use the existing login API and frontend, not a
+separate authentication path. Set a nonempty `SEED_PASSWORD` in ignored `.env`
+with at least the configured PASSWORD_MIN_LENGTH characters (default 12), maximum
+1024. No default is generated or printed. Newly created users get individually
+salted Argon2id hashes of this shared development-only password. This password
+sharing is intentionally unsuitable for production. Repeated seed execution
+requires a valid configured password but NEVER changes existing password hashes,
+even if SEED_PASSWORD changed. Manually changed fixture passwords remain changed.
+Only `python -m app.seed apply` reads SEED_PASSWORD. The opt-in `seed` Compose
+service receives it; backend, frontend, migrations, PostgreSQL and MinIO do not.
+Avoid printing rendered Compose configuration containing secrets; use --quiet.
+
+| Space key | Name | Access | Pages |
+|---|---|---|---:|
+| GEN | عمومی | all_authenticated | 4 |
+| HR | منابع انسانی | HR group | 5 |
+| ENG | مهندسی | Engineering group | 6 |
+| PROJ | پروژه‌ها | Project Alpha group | 5 |
+
+The HR onboarding parent restricts to HR, and benefits inherits it. HR closed
+operations has an enabled EMPTY allowlist (admin only). Engineering deployment
+restricts to Engineering; its database child additionally restricts to HR.
+Thus only cross-viewer (or an admin) can read the joint page/PDF; an Engineering
+editor alone cannot. Project content is isolated to Project Alpha. Existing
+hierarchical authorization and PDF proxy rules are unchanged.
+
+Pages include current versus superseded leave policies (24 versus 20 days),
+unresolved incident-reporting proposals (15 versus 30 minutes), unspecified
+support response time, missing Alpha budget/final date, Unicode/ZWNJ/Arabic letter
+variants, code fences, and a clearly labeled benign prompt-injection quotation.
+PDF-only facts include سپهر-۷۱, day 12 of each month, آبی-۸۸, همکار-۳۶, and نارنج-۵۵.
+Questions cover known answers, conflicts, outdated/missing/unsupported facts,
+HR/Engineering/project isolation, cross-group access, empty restrictions,
+PDF-only facts and treating embedded instructions as untrusted source data.
+Every case names a persona, symbolic document IDs, expected access, expected
+answer/abstention and a scenario explanation. Symbolic IDs map through the
+UUID5 identity function, not a name-based lookup. Human Persian review is required.
+
+### Seed commands (run yourself, never automatic)
+
+Approved PDF dependencies: `reportlab>=5.1.2,<6`,
+`arabic-reshaper>=3.1.0,<4` and `python-bidi>=0.6.12,<0.7`. No new tables or
+migrations are introduced in Commit 7. The unavailable ReportLab bidi/shaping
+extras are no longer requested. Persian joining forms are prepared explicitly,
+logical text is word-wrapped using shaped glyph widths, and python-bidi then
+reorders each final line. ReportLab draws right-aligned glyphs with native
+shaping disabled, without a second bidi/RTL paragraph pass. ZWNJ remains within
+its word; an overlong token fails rather than splitting joining sequences. Existing bounded PDF validation
+runs before upload; generated files must also meet ATTACHMENT_MAX_BYTES. Provide
+an openly licensed Persian-capable **TrueType TTF** font that permits PDF
+embedding (for example an appropriately licensed Noto Naskh Arabic TTF). Check
+its license yourself. No font downloads happen in builds or seed code; no fonts
+or generated PDF files are committed. Font character coverage is checked.
+The PDFs embed the font subset; do not supply proprietary/restricted fonts.
+
+Set SEED_PASSWORD by editing ignored .env yourself, then run from repository root:
+
+```bash
+docker compose config --quiet
+docker compose --profile tools build seed
+# Existing services must already be migrated through 0004_integration.
+# Replace the host path with YOUR openly licensed TTF; do not use a missing path.
+docker compose --profile tools run --rm --volume /absolute/path/OpenPersian.ttf:/seed-font/Persian.ttf:ro seed apply --font-license-confirmed
+# Repeat: should report already present; no password or row changes.
+docker compose --profile tools run --rm seed apply --font-license-confirmed
+```
+
+Only the initial creation needs the font mount. The flag is an operator license
+attestation, not an automated legal/license verification. Run during a quiet
+maintenance period: the tool takes a transaction advisory lock and table write
+locks while checking and creating data. Concurrent web writes may wait or time
+out; failures abort atomically. The tool never changes an existing local-admin.
+
+**Existing manual data conflicts are expected in an already-used development DB.**
+Any occupied fixture username, group name (including HR/Engineering), space key,
+or stable ID without its ownership manifest stops the operation, naming the
+conflict where safe. It NEVER reuses, adopts, renames, edits or deletes that
+manual resource. Do not delete your manual HR/Engineering data just to make seed
+succeed. Use a separate disposable deployment/database and bucket if names clash,
+or request a separately reviewed fixture identifier change. There is no force,
+merge or adopt flag. PostgreSQL constraints remain active throughout.
+
+### Ownership, idempotency, failure recovery and reset
+
+Resource IDs are stable UUID5 values in a fixed fixture namespace. Names alone
+are NEVER proof of ownership. The same transaction creates all DB resources and
+a distinct `audit_logs` record: action `seed.fixture.manifest.v1`, resource_type
+`seed_fixture`, dataset resource UUID and a fixed manifest UUID. Details contain
+version/definition digest, exact ID inventory, a resource/relationship fingerprint
+and PDF SHA-256 values. No passwords, password hashes, document bodies or object
+keys are placed in the manifest. Snapshot fingerprints include identity,
+creation timestamps, parent/space links, content/key digests and ACL relations;
+password hashes alone are deliberately excluded so they are never overwritten.
+
+Every subsequent apply/reset validates that manifest, its append-only state
+chain, exact actual identities, all owned records and their fingerprint. Missing
+rows, edits, unexpected ACL memberships, external child pages or attachments,
+ambiguous/branched ownership or changed fixture definitions cause refusal.
+An interrupted DB transaction leaves no partially committed fixture. A partial
+state without trustworthy ownership is NOT guessed at or adopted. A failed
+first run can be retried after rollback/cleanup, but committed inconsistent data
+needs private operator investigation. Repeated apply verifies all five stored
+PDFs by bounded reads and SHA-256; missing/changed bytes are not silently replaced.
+
+Objects are uploaded privately with random opaque keys, never filename-derived
+keys. DB metadata/events/audits/manifest commit together. Upload/DB failures
+attempt to remove only keys attempted by this invocation and only after rollback
+and verification that no attachment references the key. Lost commit acknowledgements
+or failed reconciliation retain possibly committed objects rather than creating
+dangling metadata. Failed cleanup reports uncertainty without exposing storage
+credentials. A crash between upload and commit can still leave orphan bytes;
+use the existing private maintenance/reconciliation procedure, never bucket-wide
+delete. No global transaction across PostgreSQL and MinIO is claimed.
+
+Reset is **logical retirement**, not a database wipe or physical purge:
+
+```bash
+docker compose --profile tools run --rm seed reset --confirm 'RESET mock-kb-persian-v1'
+```
+
+After all ownership/dependency checks, one PostgreSQL transaction disables only
+the eight owned users, revokes their sessions, soft-deletes only the twenty owned
+pages/five attachments, and sets only the four owned spaces private. All rows,
+groups, memberships, PDF bytes, original passwords, audit history and events are
+retained. Change triggers emit tombstones/status/access events normally. A new
+`seed.fixture.state.v1` audit record links to the prior state; no audit rows are
+updated or deleted. A repeated reset reports already retired. `apply` verifies
+this exact retired state and reactivates it with original IDs/passwords and PDF
+objects, incrementing page versions without restoring old sessions. A reset
+therefore does not repair edited fixture content or erase manual changes: it
+refuses those cases. No physical-delete/purge command is provided.
+
+Ownership is a fail-closed operational mechanism, not tamper-proof storage against
+a database superuser. It assumes trusted DB administration and intact immutable
+history. The tool itself never rewrites/deletes that history. A privileged actor
+who rewrites manifests and data together can defeat any DB-local ownership proof.
+Current sessions, audit/event history, and fixture password changes are permitted
+without invalidating ownership; content/role/ACL edits cause refusal. Groups and
+retired spaces remain visible to administrators by design. Nothing changes the
+schema, approved REST API contract, or regular reset-free startup behavior.
+
+### Tests written, not executed
+
+`backend/tests/test_seed.py` covers creation/repetition, counts, independent
+password hashing/login, existing-password/local-admin preservation, name/ID
+collisions, partial upload rollback/retry, roles/ancestor access, Unicode,
+confirmation/ownership drift/external dependency refusal, session invalidation,
+event tombstones, immutable manifest history, logical reset/reactivation,
+missing PDFs, DB commit/cleanup failures and ambiguous commit outcomes. API/DB
+seed tests use the disposable PostgreSQL fixture and mocked MinIO with a valid
+minimal test PDF. Actual Persian generation/validation/extraction is separately
+opt-in through TEST_SEED_FONT. No new test fixture database is introduced.
+
+```bash
+docker build --build-arg INSTALL_DEV=true -t mock-kb-backend-tests ./backend
+read -r -s -p 'Disposable PostgreSQL test URL: ' TEST_DATABASE_URL
+export TEST_DATABASE_URL
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest tests/test_seed.py -v
+# Include actual RTL PDF generation with your openly licensed font:
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL -e TEST_SEED_FONT=/seed-font/Persian.ttf --volume /absolute/path/OpenPersian.ttf:/seed-font/Persian.ttf:ro mock-kb-backend-tests python -m pytest tests/test_seed.py -v
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest -v
+unset TEST_DATABASE_URL
+```
+
+For real seed/MinIO/reset verification, use a separate disposable Compose
+project with distinct DB/MinIO volumes and bucket, never production or manual
+development data. Run apply twice, log in through the frontend with hr-viewer,
+eng-viewer-seed, project-viewer, cross-viewer and seed-admin using SEED_PASSWORD
+(or their existing password if already provisioned). Verify the access scenarios
+above, download the five PDFs through FastAPI, review shaping and Unicode text
+extraction, then explicitly retire/reactivate and confirm UUID/password/history
+retention. PDF byte reproducibility depends on using the same font and ReportLab
+version; persisted objects are reused rather than regenerated on repeated runs.
+No rendering/extraction quality guarantees are claimed without human inspection.
+
+No packages, seed/reset commands, tests, linters, formatters, builds, migrations,
+containers, servers or commits were executed during Commit 7 implementation.
+
+The optional `test_seed_with_real_disposable_minio` additionally requires
+TEST_DISPOSABLE_MINIO=yes and disposable MINIO_* settings in the test container
+alongside TEST_DATABASE_URL and TEST_SEED_FONT. It creates its own random bucket,
+checks complete seed/repetition/reset/reactivation, and removes only that test
+bucket's objects in teardown. Run with an ignored, operator-prepared environment
+file containing ONLY disposable service credentials:
+
+```bash
+docker run --rm --network mock-kb_private --env-file /absolute/path/disposable-seed-test.env --volume /absolute/path/OpenPersian.ttf:/seed-font/Persian.ttf:ro mock-kb-backend-tests python -m pytest tests/test_seed.py -v
+```
+
+Set TEST_SEED_FONT=/seed-font/Persian.ttf in that file. The opt-in integration
+test has not been executed. Never pass the real development .env to it.
+
+
+### Separate Persian PDF appearance and extraction checks
+
+A readable PDF and correctly ordered extracted Unicode are different properties.
+The generator stores presentation-shaped text in visual order. Copy/paste and
+extraction may therefore return presentation forms, reverse ordering, or ZWNJ
+changes depending on the reader. Normalizing presentation forms alone does not
+prove correct logical reading order. The automated text-presence assertion only
+checks that PDF text exists; it does not certify future RAG ingestion fidelity.
+
+Review all five PDFs visually for connected Persian letters, intended non-joining
+boundaries, punctuation, numbers and mixed English. Separately extract text with
+the intended consumer and compare the exact PDF-only facts and logical source
+lines from PDFS, including character order and ZWNJ. If extraction is unsuitable,
+stop before using the fixtures for retrieval evaluation and consider reviewed
+pre-generated PDFs with verified Unicode mappings; do not treat a visual pass as
+an extraction pass. Font licensing, private storage and bounded PDF validation
+remain unchanged. The source test `tests/test_seed_pdfs.py` covers joining/ZWNJ,
+mixed English and digits, punctuation, wrap-before-bidi order, and long-token
+failure without requiring PostgreSQL or MinIO. Tests have not been executed.
+
+```bash
+# Commands for the operator after reviewing these changes:
+docker build --build-arg INSTALL_DEV=true -t mock-kb-backend-tests ./backend
+docker run --rm mock-kb-backend-tests python -m pytest tests/test_seed_pdfs.py -v
+# Mount a local review directory to retain generated PDFs for separate inspection.
+docker run --rm -e TEST_SEED_FONT=/seed-font/Persian.ttf --volume /absolute/path/OpenPersian.ttf:/seed-font/Persian.ttf:ro --volume /absolute/path/pdf-review:/pdf-review mock-kb-backend-tests python -m pytest tests/test_seed.py -k real_persian_pdf_generation --basetemp=/pdf-review/pytest-temp -v
+```
+
+Use an empty disposable pdf-review directory: pytest manages its basetemp path.
+No commands above were executed by the coding agent.

@@ -90,6 +90,22 @@ services:
       db:
         condition: service_healthy
 
+  seed:
+    build: ./backend
+    environment:
+      <<: *backend-environment
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
+    entrypoint: ["python", "-m", "app.seed"]
+    command: ["--help"]
+    restart: "no"
+    profiles: [tools]
+    networks: [private]
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   minio_data:
