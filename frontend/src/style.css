@@ -1,12 +1,26 @@
-:root {
-  font-family: Tahoma, Arial, sans-serif;
-  color: #233047;
-  background: #f5f6f8;
-  line-height: 1.9;
-  direction: rtl;
-}
+:root { font-family: Tahoma, Arial, sans-serif; color: #233047; background: #f5f6f8; line-height: 1.9; direction: rtl; }
+* { box-sizing: border-box; }
 body { margin: 0; }
-main { max-width: 48rem; margin: 3rem auto; padding: 1.5rem; }
-h1 { font-size: 1.7rem; }
-h2 { font-size: 1.15rem; }
-section { background: white; border: 1px solid #d9dee6; padding: 1rem; border-radius: 0.4rem; }
+main { max-width: 80rem; margin: 1.5rem auto; padding: 1rem; }
+h1 { font-size: 1.7rem; margin-bottom: 0; }
+h2 { font-size: 1.3rem; } h3 { font-size: 1.05rem; }
+section, aside, details, .login { background: white; border: 1px solid #d9dee6; padding: 1rem; border-radius: .4rem; min-width: 0; }
+.layout { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr); gap: 1rem; margin: 1rem 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+label { display: block; margin: .6rem 0; }
+input, select, textarea { display: block; width: 100%; font: inherit; padding: .4rem; border: 1px solid #8b98a9; border-radius: .25rem; background: white; color: inherit; }
+textarea { min-height: 12rem; resize: vertical; unicode-bidi: plaintext; }
+button { font: inherit; background: #edf3fa; color: #173958; border: 1px solid #8b98a9; border-radius: .25rem; padding: .3rem .7rem; margin: .2rem; cursor: pointer; }
+button:hover { background: #dce8f5; } button:disabled { opacity: .6; cursor: wait; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #2679c3; outline-offset: 2px; }
+nav { display: flex; flex-direction: column; align-items: stretch; margin-top: .7rem; }
+nav button { text-align: start; overflow-wrap: anywhere; }
+nav button[aria-current=page] { font-weight: bold; background: #dce8f5; }
+form { margin: 1rem 0; } .login { max-width: 28rem; margin: 2rem auto; }
+.markdown { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; font-family: Tahoma, Arial, monospace; background: #f8fafc; border: 1px solid #e2e7ed; padding: 1rem; }
+[role=alert] { color: #8f2323; background: #fff0f0; padding: .6rem; border: 1px solid #e0b9b9; }
+.hint { font-size: .9rem; color: #4b5c70; }
+.check { display: flex; gap: .6rem; align-items: center; } .check input { width: auto; }
+fieldset { border: 1px solid #d9dee6; } summary { cursor: pointer; font-weight: bold; }
+li { overflow-wrap: anywhere; } code { unicode-bidi: isolate; } details form { border-top: 1px solid #d9dee6; padding-top: .5rem; }
+@media (max-width: 700px) { .layout { grid-template-columns: 1fr; } main { margin: 0; padding: .5rem; } section, aside { padding: .7rem; } }

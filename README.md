@@ -1,8 +1,8 @@
 # Mock KB
 
 Synthetic local MVP for a Persian RTL knowledge base, following
-`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–4 provide infrastructure, a status screen, backend authentication,
-user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 4 code and tests have not been executed.
+`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–6 provide infrastructure, a Persian RTL interface, backend authentication,
+user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 6 frontend code, tests and builds have not been executed.
 
 ## Local setup (Bash / Linux, including AlmaLinux 9.9 x86_64)
 
@@ -36,10 +36,9 @@ curl --fail -o /dev/null http://localhost:5173
 curl --fail http://localhost:5173/api/v1/health
 ```
 
-Open <http://localhost:5173> for the Persian RTL status screen and
+Open <http://localhost:5173> for the Persian RTL knowledge base and
 <http://localhost:8000/docs> for OpenAPI. Change these URLs if you change the
-example host ports. The frontend displays a single health snapshot on load;
-reload to check again. Inspect `lang="fa"`, `dir="rtl"`, and Persian rendering.
+example host ports. The frontend restores the current session on load. Inspect `lang="fa"`, `dir="rtl"`, and Persian rendering.
 
 Compose builds install dependencies inside images. No package installation or
 lockfile generation has been performed while creating these files. Dependency
@@ -215,7 +214,7 @@ requests, including logout, require both the trusted Origin and `X-CSRF-Token`.
 The token is bound to that session and is never stored as an authorization claim.
 Browser clients use same-origin `/api/v1` requests and obtain fresh CSRF state
 from `/auth/me` after reload. Login/me responses are marked no-store. CLI HTTP
-clients must explicitly send Origin too. No React login UI is implemented.
+clients must explicitly send Origin too. The Commit 6 React login form uses this flow.
 
 All `/users`, `/groups`, and membership endpoints require a current admin role.
 Lists use `offset` (default 0) and `limit` (default 50, maximum 100). PATCH uses
@@ -294,8 +293,8 @@ No tests, linters, formatters, installations, migrations, servers, containers,
 or commits were executed during implementation.
 
 Remaining limitations: no rate limiting or password recovery, no session cleanup
-job, no audit table until the later approved schema milestone, and no frontend
-authentication interface. Deployment assumes a trusted local host and trusted
+job and no password recovery. Audits were added in Commit 5 and the frontend
+authentication interface in Commit 6. Deployment assumes a trusted local host and trusted
 TLS termination when HTTPS is configured. Digest pinning of mirrored MinIO
 images does not establish upstream provenance. Behavior requires review and
 execution of the written tests before this milestone is treated as verified.
@@ -667,3 +666,108 @@ Markdown retrieval, deletion replay, permission checks, event/audit atomicity,
 metadata confidentiality, admin mutations and migration lifecycle. No tests,
 migrations, installations, linters, containers, servers or commits were executed
 during implementation. No dependencies or approved requirements were changed.
+
+## Commit 6: minimal Persian RTL interface
+
+The frontend now restores the HttpOnly-cookie session through `/api/v1/auth/me`,
+provides Persian login/logout, and holds only the returned CSRF token in memory.
+All browser API calls use relative `/api/v1` URLs, `credentials: same-origin`,
+and no-store fetches through the existing Vite proxy. Unsafe authenticated
+requests include X-CSRF-Token; multipart requests let the browser set its own
+boundary. No session/service tokens are read by JavaScript or put into browser
+storage, URLs or logs. HTTP 401 clears the authenticated view. Refreshing the
+session discards workspace state and reloads current role/groups. Late responses
+from a cleared session are discarded. Network and API failures have Persian
+messages; 403/404 page failures discard selected content and navigation state.
+
+Components: `App.tsx` owns session/login state; `api.ts` centralizes fetch, CSRF,
+errors and offset pagination; `Workspace.tsx` provides space selection and an
+iteratively traversed hierarchy; `PagePanel.tsx` provides page viewing/editing
+and PDF actions; `administration.tsx` contains minimal admin forms; `types.ts`
+mirrors the existing safe backend response fields. No backend code, routes,
+Docker files or Vite proxy settings were changed for this milestone.
+
+Markdown is displayed as escaped, Unicode-preserving source text in a pre-wrap
+view, not rendered HTML. This intentionally keeps the minimal UI free of a new
+Markdown/sanitization dependency and prevents raw HTML execution. Editing uses
+plain textareas. Page PATCH sends the loaded expected_version. A 409 preserves
+the draft and blocks further saves until explicit reload; copy needed draft
+text before reloading. Switching pages/spaces can discard unsaved drafts. There
+is no movement, rich editor, revision browser, search, or RAG interface.
+
+Viewer controls are read-only; editors can create pages with an accessible
+parent and edit/delete accessible content; admins additionally manage spaces,
+users, groups, memberships and allowlists. These controls are conveniences only:
+FastAPI remains authoritative. Refresh session after external role/group changes;
+requests still enforce current permissions server-side. Admin management changes
+refresh the session, so self-demotion/disable cannot leave usable stale admin
+controls. The UI warns before deleting pages (including descendants) or PDFs.
+Allowlist forms distinguish an unrestricted page from an enabled empty
+restriction. Operational role and content group membership stay separate.
+
+PDF upload uses one multipart `file` field and displays a busy state. The UI
+explains the default 10 MiB cap; the configured server limit remains authoritative
+because no public settings API exists. Download fetches the authenticated FastAPI
+proxy into a Blob, triggers a browser download, and revokes the temporary URL.
+This permits structured 401/403/404/503 handling without MinIO URLs, but buffers
+the bounded PDF in browser memory. No inline PDF viewer is provided.
+
+Lists fetch all existing offset pages in batches of 100 to avoid silently
+truncating hierarchies or group selections. This is suitable for the small MVP,
+not a virtualized large document browser. Navigation depth is visually capped
+for readability while traversal retains all levels. Desktop/mobile layout,
+explicit labels, keyboard focus and language/direction are included; real
+browser usability and accessibility still require manual checks.
+
+### Frontend tests and commands (not executed)
+
+Approved development-only manifest additions: vitest >=3.2.4 <4,
+jsdom >=26 <27, @testing-library/react >=16 <17. Added `npm test` and a separate
+Vitest configuration without changing the Vite server config. Tests mock fetch
+and cover session restoration/login/logout/expiry, cookie/CSRF request options,
+role visibility, safe Persian text, pagination, navigation, editing and parent
+creation, 409 handling, page/PDF deletion, upload/download, storage failures,
+late-response rejection and errors. No packages were installed, tests/builds
+run, or lockfile regenerated. The existing package-lock.json is stale relative
+to the approved manifest changes; regenerate it yourself before using npm ci.
+
+Run these commands yourself from the repository root when ready. They install
+and execute only inside disposable frontend containers; no host Node is needed:
+
+```bash
+docker compose config --quiet
+docker compose build frontend
+docker compose run --rm --no-deps frontend npm test
+docker compose run --rm --no-deps frontend npm run build
+# With the existing backend already running and migrated:
+docker compose up -d --no-deps frontend
+```
+
+The existing frontend Dockerfile resolves dependencies via npm install; the
+committed lockfile is not used by that workflow. To regenerate the local lockfile
+yourself with a suitable host Node/npm installation, run `npm install
+--package-lock-only` from frontend/, then review the resulting diff. Dependency
+installation and lockfile generation were not performed by the coding agent.
+
+### Manual browser smoke checklist
+
+- Open http://localhost:5173; check Persian labels, lang=fa, dir=rtl, narrow
+  mobile layout and keyboard navigation. Change the address for custom ports.
+- Log in as admin/editor/viewer; reload to restore the session. Verify logout,
+  expiry and disabled-account rejection, and that viewer/admin buttons differ.
+- Inspect Network: relative API requests, cookies and CSRF on writes, no service
+  credentials, storage URLs or session tokens in JSON/browser storage.
+- Select spaces and nested pages, including Persian/ZWNJ and mixed English.
+  Check loading, no-content, network failure and hidden/deleted 404 states.
+- Create root/child pages; edit and save. Edit the same page in two browser
+  contexts, save one, and confirm the other receives 409, retains its draft,
+  and requires reload before saving again. Confirm cascade-deletion wording.
+- Display Markdown containing HTML/script text and confirm it remains inert.
+- Upload/download a valid PDF and compare SHA-256. Try invalid, encrypted,
+  empty and oversized PDFs, unavailable storage, and cancelled deletion.
+- Change group membership/ancestor restrictions using admin controls. Confirm
+  subsequent unauthorized page/PDF requests fail and the selected content clears.
+- Exercise user/group creation/updates, memberships, private/restricted spaces,
+  and enabled empty restrictions. Confirm self-demotion/disable clears admin UI.
+
+Commit 6 is implemented in source only. No runtime verification is claimed.
