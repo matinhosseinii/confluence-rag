@@ -55,3 +55,56 @@ class ServiceAccount(Base):
     token_hash: Mapped[str] = mapped_column(Text, unique=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AccessMode(str, enum.Enum):
+    private = 'private'
+    all_authenticated = 'all_authenticated'
+    restricted = 'restricted'
+
+
+class Space(Base):
+    __tablename__ = 'spaces'
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    key: Mapped[str] = mapped_column(String(50), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    access_mode: Mapped[AccessMode] = mapped_column(Enum(AccessMode, name='space_access_mode'), default=AccessMode.private, server_default='private')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint, Index
+
+
+class Page(Base):
+    __tablename__ = 'pages'
+    __table_args__ = (
+        UniqueConstraint('id', 'space_id', name='uq_pages_id_space'),
+        ForeignKeyConstraint(['parent_id', 'space_id'], ['pages.id', 'pages.space_id'], name='fk_pages_parent_space'),
+        CheckConstraint('version >= 1', name='ck_pages_version'),
+        CheckConstraint('parent_id IS NULL OR parent_id <> id', name='ck_pages_not_self'),
+        Index('ix_pages_space_parent', 'space_id', 'parent_id'),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    space_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('spaces.id'))
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    title: Mapped[str] = mapped_column(String(300))
+    content: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(default=1)
+    author_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('users.id'))
+    restriction_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SpacePermission(Base):
+    __tablename__ = 'space_permissions'
+    space_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('spaces.id'), primary_key=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('groups.id'), primary_key=True)
+
+
+class PageRestriction(Base):
+    __tablename__ = 'page_restrictions'
+    page_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('pages.id'), primary_key=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('groups.id'), primary_key=True)

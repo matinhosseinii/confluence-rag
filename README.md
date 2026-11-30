@@ -1,9 +1,8 @@
 # Mock KB
 
 Synthetic local MVP for a Persian RTL knowledge base, following
-`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–2 provide infrastructure, a status screen, and backend authentication
-and user management. This is not a production deployment. Content APIs,
-attachments, and RAG are absent. Commit 2 code and tests have not been executed.
+`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–3 provide infrastructure, a status screen, backend authentication,
+user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Attachments and RAG are absent. Commit 3 code and tests have not been executed.
 
 ## Local setup (Bash / Linux, including AlmaLinux 9.9 x86_64)
 
@@ -301,3 +300,94 @@ authentication interface. Deployment assumes a trusted local host and trusted
 TLS termination when HTTPS is configured. Digest pinning of mirrored MinIO
 images does not establish upstream provenance. Behavior requires review and
 execution of the written tests before this milestone is treated as verified.
+
+
+## Commit 3: spaces, pages, and effective access
+
+Migration `0002_knowledge` depends on `0001_auth` and adds only `spaces`, `pages`,
+`space_permissions`, and `page_restrictions`, plus the `space_access_mode` enum.
+It adds the `(space_id,parent_id)` index, a version >= 1 check, a composite
+same-space parent FK, a supporting `(id,space_id)` unique constraint, and a
+hierarchy trigger. Downgrade removes these objects while preserving Commit 2.
+The trigger prevents parent/space changes and rejects insert cycles, including
+multi-row cycles. No page movement API exists.
+
+New spaces default to private; only admins create/modify spaces and administer
+allowlists. All authenticated users may read all_authenticated spaces. Restricted
+spaces require membership in at least one allowed group. Empty allowlists deny
+non-admins. Admins bypass content restrictions but cannot read deleted pages.
+Editors may create/edit/delete effectively accessible pages; viewers only read.
+
+`services/access.py` implements effective access as a recursive PostgreSQL CTE:
+start with live root pages in accessible spaces whose own restrictions pass;
+enter children only through an accessible live parent and only if the child's
+restriction passes. Thus groups combine with OR at each restricted level and
+AND across levels. All group memberships and permissions come from current DB
+state, without session claims or permission caches. The same visible-page query
+serves direct reads, lists, children, edits, deletes, and parent validation, and
+is reusable for future attachment checks. Hidden/missing resources return the
+same 404 body. Admin-only APIs return 403 to non-admins before disclosing ACLs.
+
+Space/page lists use offset=0 and limit=50 (maximum 100), applying authorization
+before pagination. `/spaces/{id}/pages` lists all visible pages in the space;
+`/pages/{id}/children` lists direct visible children. Stable ordering is space
+key or page created_at/id. Responses contain only each page's own source and
+metadata, never embedded descendant content. Markdown is stored and returned
+as JSON text without HTML rendering. Titles max 300 characters; Markdown max
+2,000,000 characters; descriptions max 100,000; space keys use ASCII letters,
+digits, underscores and hyphens. Text rejects NUL and blank names/titles.
+
+Page creation accepts title, content and optional parent_id. No identity,
+restriction, version or space overrides are accepted. Parents must be live,
+visible, and in the same space. Page PATCH accepts expected_version and title
+and/or content; UPDATE checks the expected version atomically and increments it
+in PostgreSQL. A stale version returns 409 without overwriting content.
+
+Page writes and ACL mutations lock the containing space for the transaction,
+serializing concurrent creates, edits, deletes and permission changes there.
+This deliberately favors simplicity over write throughput. Recursive deletion
+uses a cycle-safe UNION CTE and one UPDATE, preserving UUIDs and timestamps;
+it marks all descendants, increments their versions and returns no hidden child
+metadata. An editor allowed to delete a parent deletes its entire subtree,
+including more restricted children, as required by cascade semantics. There is
+no restore endpoint. Attachments and events remain later milestones.
+
+Allowlist PUT accepts `{"group_ids":["UUID"]}`; page restriction PUT additionally
+requires `restriction_enabled`. False with an empty allowlist is unrestricted;
+true with an empty allowlist denies non-admins. Group IDs are validated before
+replacement; duplicates are deduplicated. Failed validation leaves old state
+intact. Existing group deletion now encounters restrictive ACL foreign keys and
+returns 409, rolling membership deletion back if the group is still referenced.
+
+### Commit 3 verification commands (run yourself)
+
+These commands have not been executed during implementation. Apply migrations
+only to the intended local development database. Tests require a separate
+explicitly disposable PostgreSQL database, never the development database.
+
+```bash
+docker compose config --quiet
+docker compose build backend migrate
+docker compose --profile tools run --rm migrate
+docker compose run --rm --no-deps backend alembic current
+docker compose up -d --no-build --wait backend
+curl --fail http://localhost:8000/api/v1/health
+docker build --build-arg INSTALL_DEV=true -t mock-kb-backend-tests ./backend
+read -r -s -p 'Disposable PostgreSQL test URL: ' TEST_DATABASE_URL
+export TEST_DATABASE_URL
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest tests/test_knowledge.py -v
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest -v
+unset TEST_DATABASE_URL
+```
+
+The shared PostgreSQL fixture is now in `tests/conftest.py`. It retains the
+explicit outer transaction and per-session savepoints, applies the full migration
+chain, checks all nine application tables, and exercises downgrade on teardown.
+Knowledge tests cover space modes, HR/Engineering isolation, ancestor AND
+semantics, empty restrictions, hidden 404s, filtering, roles, parent validation,
+Unicode source, stale writes, cascade deletion, immediate ACL/membership changes,
+invalid-update atomicity, SQL constraints and cycle rejection. Existing auth tests
+remain part of the full suite. Multi-connection race/load tests have not been
+added; SQL conditional updates and space locks require runtime review under
+concurrency. Already-authorized in-flight requests are not cancelled by later
+membership changes. No requirement changes or new dependencies were needed.
