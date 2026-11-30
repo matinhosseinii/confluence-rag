@@ -1,8 +1,8 @@
 # Mock KB
 
 Synthetic local MVP for a Persian RTL knowledge base, following
-`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–3 provide infrastructure, a status screen, backend authentication,
-user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Attachments and RAG are absent. Commit 3 code and tests have not been executed.
+`MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–4 provide infrastructure, a status screen, backend authentication,
+user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 4 code and tests have not been executed.
 
 ## Local setup (Bash / Linux, including AlmaLinux 9.9 x86_64)
 
@@ -111,9 +111,8 @@ credentials, and internal connection details are omitted. PostgreSQL has a
 connect/read timeouts with retries disabled. The Docker HTTP probe also has a
 12-second deadline. Checks target the single local Compose services.
 
-No bucket is needed or created yet; the configured `MINIO_BUCKET` is reserved
-for the attachment milestone. Connectivity health does not assert that this
-bucket exists. No anonymous policies, object URLs, or browser storage access
+The configured `MINIO_BUCKET` is initialized privately on the first attachment
+upload. Connectivity health does not assert that this bucket exists. No anonymous policies, object URLs, or browser storage access
 are configured. Local MinIO root credentials are used only by the backend.
 
 ## Explicit migrations
@@ -391,3 +390,147 @@ remain part of the full suite. Multi-connection race/load tests have not been
 added; SQL conditional updates and space locks require runtime review under
 concurrency. Already-authorized in-flight requests are not cancelled by later
 membership changes. No requirement changes or new dependencies were needed.
+
+
+## Commit 4: private PDF attachments
+
+Approved runtime dependencies added: `python-multipart>=0.0.34,<1` and
+`pypdf>=7.2.0,<8`. No other dependency changes were made for this milestone.
+Migration `0003_attachments` depends on `0002_knowledge` and adds only the
+approved attachments table, positive-size check, unique object key, restrictive
+page/user foreign keys and page_id index. Downgrade removes only this table/index.
+
+The API provides POST/GET `/api/v1/pages/{id}/attachments`, GET
+`/api/v1/attachments/{id}`, GET `/api/v1/attachments/{id}/download` and DELETE
+`/api/v1/attachments/{id}`. All require current cookie authentication. Upload
+and delete additionally require CSRF, trusted Origin and admin/editor role.
+Attachment lookup calls the existing page-access evaluator, including current
+space policy, ancestor restrictions, current memberships and deletion state.
+Hidden/missing attachments return the same 404; storage is never fetched first.
+Lists use offset/limit with the existing defaults and maximum. Responses omit
+object keys and storage credentials. Uploads use exactly one multipart field
+named `file` with application/pdf; no attachment update endpoint exists.
+
+### Upload bounds and PDF validation
+
+`ATTACHMENT_MAX_BYTES` defaults to 10485760 (10 MiB), configurable from 1024
+through 104857600 bytes. Compose passes it to the backend. Authorization happens
+before multipart parsing. The request stream is capped at the file limit plus
+64 KiB multipart overhead; file bytes are also checked independently, returning
+413 on overflow. Only one file and no other fields are permitted. Starlette
+spools files to disk after its 1 MiB threshold; copying uses 64 KiB chunks into
+a private temporary file that is removed on exit. Budget temporary disk for up
+to two copies per concurrent upload. Request-server buffers are outside this
+application's control; a reverse proxy should enforce its own upload limits
+and timeouts for deployments beyond the trusted local MVP.
+
+A Linux subprocess applies a 256 MiB address-space limit, 5 CPU-second limit,
+10-second wall timeout and disables core dumps before using pypdf. It verifies
+a PDF header, trailing EOF, strict parseable structure, a catalog, 1–10000 pages
+and valid page dictionaries/dimensions. Encrypted PDFs are rejected. Parser
+failures, resource exhaustion and invalid content return sanitized 422 errors.
+The parent never loads the entire PDF into memory; parser allocations are
+bounded separately from the upload's byte limit. No content streams are rendered
+or text-extracted. Filename/MIME alone never establish validity. Filenames have
+path components, controls and unsafe punctuation removed, are length bounded,
+and use RFC 5987 percent encoding for download headers.
+
+This is basic structural validation, not malware scanning or full PDF semantic
+verification. PDFs may contain scripts/embedded content; downloads use attachment
+Content-Disposition and nosniff rather than inline rendering. Use trusted PDF
+viewers and do not treat accepted documents as safe executable content.
+
+### MinIO privacy and consistency
+
+Uploads lazily initialize the configured bucket idempotently. A new bucket has
+no anonymous policy; an existing bucket with ANY bucket policy is refused rather
+than silently accepting public access or modifying administrator policies. The
+SDK uses existing MINIO_* settings, TLS certificate verification, bounded
+connect/read timeouts and no retries. Bucket initialization never grants access.
+MinIO networking, host ports and persistent volume remain unchanged.
+
+Objects use unpredictable 256-bit keys, independent of filenames and page IDs.
+Uploads use bounded SDK parts with one upload worker. Metadata is committed only
+after successful object upload. Upload failure creates no metadata and attempts
+cleanup, including uncertain PUT outcomes. Metadata commit failure rolls back
+and checks whether the object key committed before attempting removal. If the
+commit cannot be reconciled, the object is retained to avoid deleting bytes
+referenced by a successful but unacknowledged commit. The request returns 503,
+never success. Failed cleanup or uncertain state emits a generic reconciliation
+warning without object keys, filenames, credentials or exception details.
+
+A process crash between object upload and metadata commit can still leave an
+orphan. There is no distributed transaction, durable cleanup queue or automatic
+garbage collection. Operators should reconcile privately during maintenance:
+compare bucket object keys with ALL attachment rows (including deleted rows),
+exclude concurrent uploads, and review unmatched objects before removing any.
+For missing objects referenced by metadata, restore the original object from a
+trusted retained copy if available or explicitly soft-delete the unusable
+attachment and upload a replacement. Never expose keys through browser APIs or
+blindly delete objects after a network error. Production recovery automation is
+outside this milestone. The synthetic MVP has no backups.
+
+Downloads authorize first, open MinIO once, check content length and prefetch
+one bounded chunk before returning the response. Missing/unavailable objects
+return sanitized 503 without altering metadata. Remaining bytes stream in
+64 KiB chunks through FastAPI, never as public/presigned URLs. Resources close
+and release on completion, read errors or client disconnect (including before
+iteration). A midstream failure terminates the response; HTTP status cannot
+change after headers are sent. Content-Length lets clients detect truncation.
+Responses are private/no-store. An already-authorized stream is not interrupted
+by a later permission change; subsequent requests use current permissions.
+
+DELETE marks metadata deleted without removing MinIO bytes. Page cascade deletion
+marks attachments on the entire subtree in the same PostgreSQL transaction as
+the pages, using the same timestamp. Uploads/deletes share the existing space
+lock with page writes, preventing successful uploads onto concurrently deleted
+pages. Stable metadata and physical objects are retained indefinitely; there is
+no restore or automatic purge endpoint. Replacement is delete then new upload
+with a fresh attachment ID and object key.
+
+### Verification commands (run yourself)
+
+No commands below were executed during implementation. Apply migrations to the
+intended local database only. Run tests against explicitly disposable services.
+
+```bash
+docker compose config --quiet
+docker compose build backend migrate
+docker compose --profile tools run --rm migrate
+docker compose run --rm --no-deps backend alembic current
+docker compose up -d --no-build --wait backend
+curl --fail http://localhost:8000/api/v1/health
+docker build --build-arg INSTALL_DEV=true -t mock-kb-backend-tests ./backend
+read -r -s -p 'Disposable PostgreSQL test URL: ' TEST_DATABASE_URL
+export TEST_DATABASE_URL
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest tests/test_attachments.py -v
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest -v
+unset TEST_DATABASE_URL
+```
+
+The normal suite mocks MinIO. The existing PostgreSQL fixture applies the full
+migration chain and checks upgrade/downgrade. New tests cover upload/download,
+roles, CSRF, inherited isolation, revocation, invalid/encrypted/spoofed PDFs,
+size bounds, filename safety, immutability, cascades, commit/cleanup failures,
+ambiguous commits, missing objects, bounded reads and resource cleanup.
+
+For the explicit real MinIO roundtrip test, prepare an ignored environment file
+containing MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, optional
+MINIO_SECURE (default false), and TEST_DISPOSABLE_MINIO=yes. Point these ONLY to
+a disposable MinIO deployment. PostgreSQL settings are not needed: this test
+overrides the storage settings lookup with a test-only configuration model. This test
+creates and removes only its own random test bucket. Do not reuse production
+storage credentials. With the disposable endpoint reachable on the selected
+Docker network:
+
+```bash
+docker run --rm --network mock-kb_private --env-file /absolute/path/disposable-storage-test.env mock-kb-backend-tests python -m pytest tests/test_attachment_storage.py -v
+```
+
+For manual API checks, authenticate with a cookie-preserving client, trusted
+Origin and CSRF header as documented above. Upload a known PDF as multipart
+`file`, download through the returned attachment ID and compare SHA-256 hashes.
+Revoke group access and confirm 404; delete the parent and confirm attachment
+404 after container restart. Do not access MinIO from the browser. API schemas
+in `/docs` document the multipart upload without parsing it before authorization.
+No frontend, RAG, event-feed or audit-table changes are included.

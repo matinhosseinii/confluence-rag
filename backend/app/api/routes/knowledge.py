@@ -6,7 +6,7 @@ from app.api.auth_dependencies import current_user, require_admin, fail
 from app.api.routes.administration import commit
 from app.api.schemas import MembershipInput
 from app.api.knowledge_schemas import SpaceCreate, SpacePatch, SpaceOut, PageCreate, PagePatch, PageOut, Restrictions
-from app.db.models import Space, Page, SpacePermission, PageRestriction, Group, Role, now
+from app.db.models import Space, Page, SpacePermission, PageRestriction, Group, Role, now, Attachment
 from app.db.session import get_db
 from app.services.access import space_access, visible_pages
 
@@ -143,6 +143,9 @@ def delete_page(page_id: UUID, user=Depends(current_user), db: DB = Depends(get_
     # descendants, without exposing those descendants in the response.
     db.execute(update(Page).where(Page.id.in_(select(descendants.c.id)), Page.deleted_at.is_(None))
                .values(deleted_at=timestamp, updated_at=timestamp, version=Page.version + 1)
+               .execution_options(synchronize_session=False))
+    db.execute(update(Attachment).where(Attachment.page_id.in_(select(descendants.c.id)),
+               Attachment.deleted_at.is_(None)).values(deleted_at=timestamp)
                .execution_options(synchronize_session=False))
     commit(db)
 

@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_bucket: str
 
+    attachment_max_bytes: int = Field(default=10485760, ge=1024, le=104857600)
+
     password_min_length: int = Field(default=12, ge=8, le=128)
     session_ttl_seconds: int = Field(default=28800, ge=60, le=604800)
     session_cookie_secure: bool = False

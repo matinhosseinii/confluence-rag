@@ -108,3 +108,20 @@ class PageRestriction(Base):
     __tablename__ = 'page_restrictions'
     page_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('pages.id'), primary_key=True)
     group_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('groups.id'), primary_key=True)
+
+
+from sqlalchemy import BigInteger
+
+
+class Attachment(Base):
+    __tablename__ = 'attachments'
+    __table_args__ = (CheckConstraint('size_bytes > 0', name='ck_attachments_size'),)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('pages.id'), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    object_key: Mapped[str] = mapped_column(Text, unique=True)
+    content_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('users.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

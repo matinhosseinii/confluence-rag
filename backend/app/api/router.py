@@ -12,3 +12,6 @@ router.include_router(administration_router)
 
 from app.api.routes.knowledge import router as knowledge_router
 router.include_router(knowledge_router)
+
+from app.api.routes.attachments import router as attachments_router
+router.include_router(attachments_router)
