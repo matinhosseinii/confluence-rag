@@ -123,6 +123,10 @@ class ObjectResponse(StreamingResponse):
 @router.get('/attachments/{attachment_id}/download')
 def download(attachment_id: UUID, user=Depends(current_user), db: DB = Depends(get_db)):
     obj = attachment_for(db, user, attachment_id)
+    return stream_attachment(obj)
+
+
+def stream_attachment(obj):
     context = service.storage()
     response = None
     closed = False

@@ -1,6 +1,6 @@
 import hmac
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session as DB
 from app.core.config import get_settings
 from app.core.security import token_hash, csrf_token
@@ -38,6 +38,7 @@ def current_session(request: Request, db: DB = Depends(get_db)):
         supplied = request.headers.get('x-csrf-token', '')
         if not hmac.compare_digest(supplied.encode(), csrf_token(raw).encode()):
             fail(403, 'csrf_failed', 'Invalid CSRF token')
+    db.execute(text("SELECT set_config('mock_kb.actor_user', :actor, true)"), {'actor': str(user.id)})
     return session, user
 
 
@@ -51,9 +52,7 @@ def require_admin(user=Depends(current_user)):
     return user
 
 
-def require_service(request: Request, db: DB = Depends(get_db)):
-    if request.method not in SAFE:
-        fail(403, 'forbidden', 'Service credentials are read-only')
+def authenticate_service(request: Request, db: DB):
     header = request.headers.get('authorization', '')
     scheme, _, token = header.partition(' ')
     if scheme.lower() != 'bearer' or not token or len(token) > 256:
@@ -63,3 +62,14 @@ def require_service(request: Request, db: DB = Depends(get_db)):
     if account is None:
         fail(401, 'unauthenticated', 'Service authentication required')
     return account
+
+
+def require_service(request: Request, db: DB = Depends(get_db)):
+    if request.method not in SAFE:
+        fail(403, 'forbidden', 'Service credentials are read-only')
+    return authenticate_service(request, db)
+
+
+def require_permission_service(request: Request, db: DB = Depends(get_db)):
+    # POST is a read-only batch query, never a human mutation capability.
+    return authenticate_service(request, db)

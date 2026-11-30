@@ -38,7 +38,7 @@ def database(monkeypatch):
     cfg.attributes['connection'] = connection
     command.upgrade(cfg, 'head')
     inspector = inspect(connection)
-    assert set(inspector.get_table_names()) == {'alembic_version', 'users', 'groups', 'user_groups', 'sessions', 'service_accounts', 'spaces', 'pages', 'space_permissions', 'page_restrictions', 'attachments'}
+    assert set(inspector.get_table_names()) == {'alembic_version', 'users', 'groups', 'user_groups', 'sessions', 'service_accounts', 'spaces', 'pages', 'space_permissions', 'page_restrictions', 'attachments', 'change_events', 'audit_logs'}
     assert any(i['column_names'] == ['user_id'] for i in inspector.get_indexes('sessions'))
     assert inspector.get_pk_constraint('user_groups')['constrained_columns'] == ['user_id', 'group_id']
     # Inspector SELECTs autobegin a connection transaction. End it before

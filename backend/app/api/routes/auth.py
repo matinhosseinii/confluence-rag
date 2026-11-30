@@ -6,7 +6,7 @@ from app.api.auth_dependencies import COOKIE, check_origin, current_session, fai
 from app.api.schemas import Login, MeOut, UserOut
 from app.core.config import get_settings
 from app.core.security import DUMMY_HASH, password_hasher, verify_password, new_token, token_hash, csrf_token
-from app.db.models import User, Group, UserGroup, Session, now
+from app.db.models import User, Group, UserGroup, Session, now, AuditLog
 from app.db.session import get_db
 
 router = APIRouter(prefix='/auth', tags=['authentication'])
@@ -25,6 +25,8 @@ def login(body: Login, request: Request, response: Response, db: DB = Depends(ge
     user = db.scalar(select(User).where(User.username == body.username))
     valid = verify_password(user.password_hash if user else DUMMY_HASH, body.password.get_secret_value())
     if not valid or user is None or not user.is_active:
+        db.add(AuditLog(action='login.failed', resource_type='user', details={}))
+        db.commit()
         fail(401, 'invalid_credentials', 'Invalid username or password')
     if password_hasher.check_needs_rehash(user.password_hash):
         user.password_hash = password_hasher.hash(body.password.get_secret_value())

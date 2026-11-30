@@ -125,3 +125,28 @@ class Attachment(Base):
     uploaded_by: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('users.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+from sqlalchemy.dialects.postgresql import JSONB
+
+
+class ChangeEvent(Base):
+    __tablename__ = 'change_events'
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    event_type: Mapped[str] = mapped_column(String(80))
+    resource_type: Mapped[str] = mapped_column(String(30))
+    resource_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    payload: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AuditLog(Base):
+    __tablename__ = 'audit_logs'
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey('users.id'))
+    actor_service_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey('service_accounts.id'))
+    action: Mapped[str] = mapped_column(String(100))
+    resource_type: Mapped[str] = mapped_column(String(30))
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    details: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

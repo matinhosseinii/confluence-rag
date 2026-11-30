@@ -534,3 +534,136 @@ Revoke group access and confirm 404; delete the parent and confirm attachment
 404 after container restart. Do not access MinIO from the browser. API schemas
 in `/docs` document the multipart upload without parsing it before authorization.
 No frontend, RAG, event-feed or audit-table changes are included.
+
+## Commit 5: producer APIs, change tracking, and audits
+
+Migration `0004_integration` (after `0003_attachments`) adds exactly the last two
+approved tables, `change_events` and `audit_logs`, plus the audit created_at index.
+It also installs a PostgreSQL sequence and row-trigger function on users, groups,
+memberships, service accounts, spaces, pages, allowlists and attachments. These
+are database objects, not additional tables. Downgrade removes these triggers,
+function, sequence and two tables while preserving the first ten tables.
+
+Every successful changed row creates an event and audit in its mutation's
+transaction. This includes bulk SQL cascade deletion, each affected page and
+attachment, memberships removed during group deletion, and service CLI changes.
+No-op row updates are ignored. Allowlists replaced with multiple rows produce
+multiple invalidation events for the affected resource; consumers must be
+idempotent. Empty-to-empty replacements have no effective state change or event.
+Event types are `<resource>.insert`, `.update`, `.delete`, or
+`.permissions_changed` for allowlist/membership rows. Resource types are page,
+attachment, space, user, group and service_account. Page restriction flags and
+space access modes appear in update metadata. User role/status changes appear
+in user updates. Password changes produce only a generic user update, never a
+hash or password. Group changes can be treated as authorization invalidations.
+
+Before allocating any event sequence, the shared trigger acquires transaction
+advisory lock 42005001, then calls nextval. PostgreSQL holds that lock until the
+outer transaction commits or rolls back. Thus transaction B cannot allocate an
+event until transaction A's events have committed or disappeared. A later commit
+cannot reveal lower-sequence events behind a reader's checkpoint. Multiple
+changes in a transaction receive increasing values in trigger execution order;
+this order is not a semantic dependency order for rows in a bulk UPDATE. The
+sequence is durable across connections/restarts; rollback leaves harmless gaps.
+Consumers must use `>` rather than assuming consecutive values. Mutation,
+event and audit rollback together. This guarantee assumes all writes retain the
+triggers and operators do not reset the sequence, rewrite history, or prune
+unprocessed events. Direct insertion into the event table is not an application
+interface. PostgreSQL deadlock/timeout aborts fail the mutation atomically;
+clients may retry the complete operation. The lock serializes event writers and
+can reduce throughput, particularly during uploads holding existing space locks.
+
+Payloads/details use a fixed field allowlist: space_id, page_id, group_id,
+version, is_active, role, access_mode, restriction_enabled and deleted_at when
+present. No Markdown/PDF bodies, titles, usernames, object keys, passwords,
+password hashes or tokens are serialized. Audits share the same safe details.
+Authenticated human writes set a transaction-local actor_user_id. Explicit CLI
+operations have null actors but identify the affected resource. Failed logins
+commit a generic `login.failed` audit with no submitted username/password; login
+responses remain indistinguishable. Database failure while recording an audit
+fails closed with the existing sanitized database error. There is no audit REST
+endpoint, retention job, or audit export in this milestone.
+
+### Service-only integration contract
+
+All integration endpoints require `Authorization: Bearer <opaque-service-token>`.
+The existing token hash/active-state lookup is reused. Human cookies alone are
+rejected; service tokens confer no human administration privileges. GETs use
+the read-only service dependency. The batch POST uses a separate service-only
+dependency because it queries permissions without mutating state. Browser CSRF
+cookies are not credentials for this interface. Never embed service tokens in
+frontend code, URLs, shell history, or request logs.
+
+- GET `/api/v1/integration/documents?cursor=<type:uuid>&limit=50` returns
+  `{items:[{type,id,...metadata}],next_cursor:null|string}`. Limit is 1–100;
+  ordering is document type then UUID. The opaque-to-consumers cursor is a
+  validated type/UUID keyset position. Metadata includes existing safe page or
+  attachment response fields except Markdown content; no object keys. Enumeration
+  includes restricted/private documents for privileged indexing, but excludes
+  deleted documents and those under deleted ancestors. A single SQL statement
+  obtains each enumeration page and metadata, avoiding per-item deletion races.
+- GET `/integration/documents/{type}/{id}` returns `{type,id,...metadata}`.
+  Types are `page` and `attachment`; invalid types return 422, missing/deleted
+  resources 404. GET the corresponding `/content` for UTF-8 text/markdown or
+  proxied PDF bytes. PDF streaming uses the same bounded reads, safe headers,
+  cleanup and sanitized storage failures as human downloads.
+- GET `/integration/changes?after=0&limit=100` returns
+  `{items:[{sequence,event_type,resource_type,resource_id,payload,created_at}],
+  next_after,checkpoint}`. Limit is 1–500. Events strictly exceed after and are
+  ordered ascending. checkpoint is the committed high-water mark observed at
+  request start; items are bounded by it. next_after is the last returned
+  sequence, or the supplied after if empty. Do not advance a processing cursor
+  to checkpoint when a limited page has not been fully consumed.
+- POST `/integration/permissions/check-batch` accepts
+  `{user_id,documents:[{type,id}]}` (maximum 100) and returns
+  `{results:[{type,id,allowed}]}` in input order, including duplicates. Unknown
+  or disabled users and missing/deleted resources are denied. Current role,
+  membership, space and ancestor restrictions use the same SQL visibility query
+  as human APIs. Denials disclose no document metadata. Database errors fail
+  closed via non-success responses; consumers must not interpret errors as allow.
+- GET `/integration/users/{id}` returns the existing safe user schema including
+  current role, active status and memberships, or 404. No credential fields.
+
+### Initial synchronization and polling
+
+First call changes with after=0, limit=1 and record its checkpoint C (do not
+confuse next_after with this initial high-water mark). Enumerate every documents
+page, fetching content by stable type/UUID. Then replay ALL events after C,
+following next_after until caught up. Enumerations are keyset pages, not one
+long-lived snapshot: inserts behind the cursor, updates, deletion races and
+permission changes are covered by replay. Treat missing content during a scan
+as a deletion race and reconcile through the feed. Handle permission events by
+rechecking affected users/subtrees; there are no confidential bodies in events.
+Persist a checkpoint only after all preceding events have been processed
+successfully, with idempotent type/UUID upserts/deletes. Preserve checkpoints
+across consumer restarts. Recheck authoritative user permissions immediately
+before indexed content is used. Already-authorized in-flight requests/streams
+are not cancelled by concurrent revocation. No consumer/index/worker is provided.
+
+### Verification (commands for the user; not executed)
+
+```bash
+docker compose config --quiet
+docker compose build backend migrate
+docker compose --profile tools run --rm migrate
+docker compose run --rm --no-deps backend alembic current
+docker compose up -d --no-build --wait backend
+curl --fail http://localhost:8000/api/v1/health
+docker build --build-arg INSTALL_DEV=true -t mock-kb-backend-tests ./backend
+read -r -s -p 'Disposable PostgreSQL test URL: ' TEST_DATABASE_URL
+export TEST_DATABASE_URL
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest tests/test_integration.py tests/test_event_ordering.py -v
+docker run --rm --network mock-kb_private -e TEST_DATABASE_URL mock-kb-backend-tests python -m pytest -v
+unset TEST_DATABASE_URL
+```
+
+The event ordering test uses its own random schema in the dedicated test DB,
+independent connections, actual commit/rollback, a second writer and an external
+reader; it does not mistake released test savepoints for real commits. It also
+disposes/reopens connections to check persisted sequences (not an actual database
+server restart). Other integration tests reuse the existing fixture and mock
+MinIO. Tests cover service separation/revocation, restricted enumeration, PDF and
+Markdown retrieval, deletion replay, permission checks, event/audit atomicity,
+metadata confidentiality, admin mutations and migration lifecycle. No tests,
+migrations, installations, linters, containers, servers or commits were executed
+during implementation. No dependencies or approved requirements were changed.
