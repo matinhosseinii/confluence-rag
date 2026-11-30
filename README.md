@@ -2,7 +2,7 @@
 
 Synthetic local MVP for a Persian RTL knowledge base, following
 `MOCK_KB_SPEC.md` and `IMPLEMENTATION_PLAN.md`. Milestones 1–7 provide infrastructure, a Persian RTL interface, backend authentication,
-user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 7 seed/reset code and tests have not been executed.
+user management, spaces, hierarchical Markdown pages, and access control. This is not a production deployment. Private PDF attachments are implemented; RAG is absent. Commit 8 adds security and integration regressions and a targeted PDF streaming correction. These additions and the Commit 7 seed/reset suite have not been executed in this change.
 
 ## Local setup (Bash / Linux, including AlmaLinux 9.9 x86_64)
 
@@ -1015,3 +1015,216 @@ docker run --rm -e TEST_SEED_FONT=/seed-font/Persian.ttf --volume /absolute/path
 
 Use an empty disposable pdf-review directory: pytest manages its basetemp path.
 No commands above were executed by the coding agent.
+
+## Commit 8 — security and integration verification (written, not executed)
+
+This milestone adds regression tests and reviews the existing Commit 1–7
+implementation. **No tests, linters, formatters, builds, installations,
+migrations, application servers, containers, seed/reset commands, or Git commits
+were executed for this change.** Passing results must be established by the
+reviewer. The coverage descriptions below describe test design, not proven
+security guarantees. Work stops at Commit 8; no RAG functionality is added.
+
+### Coverage and files
+
+| New or extended test file | Boundary checked by test design |
+| --- | --- |
+| `backend/tests/test_security_auth.py` | Exact login Origin matching; missing Origin/CSRF, incorrect CSRF and cross-site rejection without logout side effects; session rotation and replay; CSRF cannot authenticate; HTTPS login/logout cookie attributes; sanitized credential failures and audits. |
+| `backend/tests/test_security_workflows.py` | All 8 seeded users against all 20 pages and 5 PDFs; HR/Engineering/Alpha and cross-group access; service batch decisions against an independently declared expected matrix; same-session membership revocation/restoration, role downgrade and disable; known-UUID and cross-space writes; pagination after filtering; prompt-like fixture content returned as data. |
+| `backend/tests/test_security_integration.py` | Every service route rejects absent/invalid/revoked credentials and human credentials; service credentials cannot replace human sessions; malformed batches; private content proxy, metadata/event/audit redaction; deleted resources denied even to admin batch checks; deterministic enumeration across page/PDF cursor boundaries. |
+| `backend/tests/test_security_failures.py` | PostgreSQL outage; authorization-query failure on human and batch routes; MinIO outage and recovery; post-flush rollback of mutations and events; event-insert failure rolls back page mutation; malformed JSON; uncertain upload commit/rollback/reconciliation; failed cleanup after a remotely successful PUT; stream setup/read/disconnect cleanup. |
+| `backend/tests/test_security_seed.py` | Corrupt inventory, PDF ownership hash, fingerprint and state refuse both apply and reset without mutations; partial seed with lost PUT acknowledgement rolls back data/events/audits, preserves a manual account and permits retry. |
+| `backend/tests/test_event_ordering.py` | Actual advisory-lock contention observed in `pg_locks`; first writer commits or rolls back; no uncommitted visibility; second writer cannot allocate a checkpoint out of order; multiple events retain transaction order; safe rollback gaps; independent producer exit and reader process replay. |
+| `backend/tests/test_attachment_storage.py` | Existing real MinIO roundtrip now establishes random-bucket ownership before arming cleanup. |
+| `frontend/src/api.test.ts`, `frontend/src/App.test.tsx` | JSON/PDF bodies finishing after session replacement are discarded; denied PDF download removes page and attachment actions; HTML and prompt-like documentation remains text. |
+
+Existing tests remain part of the required full run: invalid/disabled login,
+expired/revoked sessions and logout; operational roles; all space modes;
+multiple restricted ancestors and enabled empty allowlists; attachment
+inheritance/deletion/cascade; malformed, encrypted and oversized PDFs; upload
+commit acknowledgement loss; durable change-feed pagination/replay and mutation
+events; seed ownership and reset preservation. These scenarios are not replaced
+by the new tests.
+
+### Targeted corrections and inspection findings
+
+`backend/app/api/routes/attachments.py`: the initial object read was checked
+only for emptiness. Later reads were size-checked, but an initial read larger
+than the recorded attachment size could be yielded before any such check.
+That could send an inconsistent PDF response exceeding its advertised length.
+The initial read now rejects excess bytes before response headers, using the
+existing sanitized 503 path and storage cleanup. The
+`first_chunk_overflow` regression injects exactly this metadata/storage mismatch.
+This is an inspection finding with an unexecuted regression, not a reproduced
+test failure. There are no schema, dependency, or API shape changes.
+
+The real-MinIO test previously armed bucket deletion before establishing
+exclusive test ownership. It now calls `make_bucket` outside the cleanup block;
+a collision aborts without removing an existing bucket. This is a test-harness
+correction, not a change to production bucket policy.
+
+Frontend inspection found that session cookies are not read by JavaScript;
+CSRF stays in memory, requests use same-origin credentials, HTML is rendered
+through React text nodes in `pre`, download URLs are temporary blob URLs, and
+401/403/404 paths discard session/content as appropriate. No credential logging
+was found in the inspected frontend. Existing UI role gates supplement backend
+authorization. No frontend production code changed.
+
+### Disposable environment and opt-in behavior
+
+Never use the development/demo database URL, storage deployment, `.env`,
+Compose network, or persistent volumes for this verification. The demo
+environment may contain manual data. A random schema protects test isolation,
+but is not permission to use a persistent database. The test database account
+must own its disposable database and be able to create/drop schemas and run the
+existing migration chain. The event tests need at least three simultaneous
+connections and visibility of their own backend locks. Do not run this suite
+with parallel workers; no parallel-run isolation is claimed.
+
+Without `TEST_DATABASE_URL`, PostgreSQL API/seed/event tests skip; pure tests
+still run. Without `TEST_DISPOSABLE_MINIO=yes`, real storage tests skip. Without
+`TEST_SEED_FONT`, actual Persian PDF generation and the real seeded MinIO
+roundtrip skip. A successful run with these skips is **not** full integration
+verification. The default API/seed tests use mock storage and a valid minimal
+PDF, with the existing bounded parser; they do not validate Persian PDF layout.
+Tests generate their fixtures in their own schema and random buckets; never run
+the application seed/reset CLI as test preparation.
+
+### Exact AlmaLinux / Docker verification commands
+
+Run manually after review, from the repository root, using Bash on AlmaLinux
+x86_64 with Docker Engine already installed and available to your user. These
+commands do not read `.env` or use Compose services. Image builds install the
+repository's existing dependencies **inside disposable images**. No host Python
+or Node installation is required. The MinIO image/platform matches the approved
+Compose configuration. Retain this shell's `KB_TEST_RUN` value for cleanup.
+
+```bash
+KB_TEST_RUN="mock-kb-security-$(date +%s)-$$"
+KB_TEST_NETWORK="${KB_TEST_RUN}-network"
+docker network create --internal --label "mock-kb.security-test=$KB_TEST_RUN" "$KB_TEST_NETWORK"
+
+docker build --build-arg INSTALL_DEV=true -t "${KB_TEST_RUN}-backend" ./backend
+docker build -t "${KB_TEST_RUN}-frontend" ./frontend
+
+# No host ports, named volumes, development credentials, or demo resources.
+docker run -d --name "${KB_TEST_RUN}-db" --label "mock-kb.security-test=$KB_TEST_RUN" \
+  --network "$KB_TEST_NETWORK" --network-alias security-db \
+  --tmpfs /var/lib/postgresql/data \
+  -e POSTGRES_DB=security_test -e POSTGRES_USER=security_test \
+  -e POSTGRES_PASSWORD=disposable-test-only \
+  --health-cmd 'pg_isready -U security_test -d security_test' \
+  --health-interval 1s --health-timeout 3s --health-retries 30 postgres:17-alpine
+
+docker run -d --name "${KB_TEST_RUN}-minio" --label "mock-kb.security-test=$KB_TEST_RUN" \
+  --platform linux/amd64 --network "$KB_TEST_NETWORK" --network-alias security-minio \
+  --tmpfs /data:rw,mode=1777 -e MINIO_ROOT_USER=security-test-access \
+  -e MINIO_ROOT_PASSWORD=disposable-storage-test-only \
+  --health-cmd 'mc alias set health http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && mc ready health' \
+  --health-interval 1s --health-timeout 3s --health-retries 30 \
+  ghcr.io/projekt-manager-org/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2 \
+  server /data
+
+for KB_TEST_SERVICE in "${KB_TEST_RUN}-db" "${KB_TEST_RUN}-minio"; do
+  for KB_TEST_ATTEMPT in {1..60}; do
+    KB_TEST_HEALTH=$(docker inspect --format '{{.State.Health.Status}}' "$KB_TEST_SERVICE")
+    if [ "$KB_TEST_HEALTH" = healthy ]; then break; fi
+    sleep 1
+  done
+  if [ "$KB_TEST_HEALTH" != healthy ]; then
+    echo "Disposable test service is not healthy: $KB_TEST_SERVICE" >&2
+    break
+  fi
+done
+# Both must print healthy before continuing.
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' "${KB_TEST_RUN}-db" "${KB_TEST_RUN}-minio"
+
+# Pure tests; database/real-MinIO/font cases should report skips.
+docker run --rm --network none "${KB_TEST_RUN}-backend" python -m pytest -v
+
+# Full PostgreSQL suite; every test migrates its own random schema.
+# Real MinIO roundtrip enabled; real seeded PDFs still require the next step.
+docker run --rm --network "$KB_TEST_NETWORK" \
+  -e TEST_DATABASE_URL=postgresql+psycopg://security_test:disposable-test-only@security-db/security_test \
+  -e TEST_DISPOSABLE_MINIO=yes -e MINIO_ENDPOINT=security-minio:9000 \
+  -e MINIO_ACCESS_KEY=security-test-access -e MINIO_SECRET_KEY=disposable-storage-test-only \
+  -e MINIO_SECURE=false "${KB_TEST_RUN}-backend" python -m pytest -v
+
+# Browser behavior tests and TypeScript/Vite build, without application servers.
+docker run --rm --network none "${KB_TEST_RUN}-frontend" npm test
+docker run --rm --network none "${KB_TEST_RUN}-frontend" npm run build
+```
+
+For the optional real seed/storage roundtrip, supply a readable, openly licensed
+Persian TTF as a dedicated local test copy. On SELinux-enforcing AlmaLinux,
+`:Z` relabels that copy for container access. Do not point it at a system font
+file or a file shared with running services. The font's license and actual PDF
+appearance still need human review.
+
+```bash
+KB_TEST_FONT=/absolute/path/to/test-copy/Persian.ttf
+test -f "$KB_TEST_FONT"
+docker run --rm --network "$KB_TEST_NETWORK" \
+  -e TEST_DATABASE_URL=postgresql+psycopg://security_test:disposable-test-only@security-db/security_test \
+  -e TEST_DISPOSABLE_MINIO=yes -e MINIO_ENDPOINT=security-minio:9000 \
+  -e MINIO_ACCESS_KEY=security-test-access -e MINIO_SECRET_KEY=disposable-storage-test-only \
+  -e MINIO_SECURE=false -e TEST_SEED_FONT=/seed-font/Persian.ttf \
+  --volume "$KB_TEST_FONT:/seed-font/Persian.ttf:ro,Z" \
+  "${KB_TEST_RUN}-backend" python -m pytest tests/test_seed.py tests/test_seed_pdfs.py -v
+```
+
+Cleanup is limited to containers/network created above. These commands destroy
+only this disposable run's tmpfs state after checking its ownership labels;
+they do not stop Compose services or remove persistent volumes.
+
+```bash
+test -n "${KB_TEST_RUN:?Retain the test run name from the setup shell}"
+for KB_TEST_SERVICE in "${KB_TEST_RUN}-db" "${KB_TEST_RUN}-minio"; do
+  if [ "$(docker inspect --format '{{index .Config.Labels "mock-kb.security-test"}}' "$KB_TEST_SERVICE")" = "$KB_TEST_RUN" ]; then
+    docker rm -f "$KB_TEST_SERVICE"
+  fi
+done
+if [ "$(docker network inspect --format '{{index .Labels "mock-kb.security-test"}}' "$KB_TEST_NETWORK")" = "$KB_TEST_RUN" ]; then
+  docker network rm "$KB_TEST_NETWORK"
+fi
+```
+
+### Limits and manual review
+
+Failure injection simulates exceptions at defined boundaries; it does not
+reproduce every TCP failure, storage corruption, database crash, or network
+partition. The separate-process test establishes durability across producer
+termination and independent reads, not PostgreSQL/MinIO crash durability or
+container restart behavior. No stress/load test, external penetration test,
+TLS deployment test, PDF malware scan, or LLM prompt-injection defense is
+included. Ambiguous commits and failed cleanup intentionally require private
+operator reconciliation; tests do not promise automatic cross-store repair.
+Once PDF headers have been sent, interrupted streams terminate rather than
+changing HTTP status or appending error JSON.
+
+The browser has no push permission-revocation mechanism. Content already
+displayed or downloaded cannot be recalled; current access is checked on the
+next request. Frontend tests use mocked fetch/jsdom and do not establish
+browser cookie, native file-picker, layout, or real-network behavior.
+
+Use a separately provisioned disposable app deployment for manual checks:
+
+1. Sign in as HR and Engineering viewers in separate browser profiles. Try
+   known page/PDF UUIDs from the other group; compare hidden/missing 404 bodies.
+   Confirm Project Alpha isolation and cross-viewer's joint-review access.
+2. Keep an editor tab open while an admin removes membership, changes the role
+   to viewer, and disables the account. Reload/download/edit between each
+   change; confirm denial and stale content removal on the next request.
+3. Check HttpOnly/SameSite/Path, HTTPS Secure cookies, logout replay, and Origin
+   and CSRF rejection in browser developer tools. Verify service tokens never
+   enter browser storage or requests.
+4. Delete an ancestor with restricted descendants and PDFs; confirm all human
+   and service content lookups deny deleted resources while the service change
+   feed retains every tombstone. Persist a checkpoint and replay after restarting
+   only this disposable application deployment.
+5. Interrupt a PDF download, temporarily make disposable storage unavailable,
+   retry, and inspect for sanitized errors and released connections. Review
+   ambiguous commit/orphan cases privately; do not expose object keys in reports.
+6. Read the awareness fixture and HTML-like text: it must display as ordinary
+   text without navigation, tool execution, or script execution. Review real
+   Persian PDFs for shaping, RTL, mixed English, and ZWNJ separately.

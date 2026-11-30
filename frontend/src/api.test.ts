@@ -39,6 +39,20 @@ describe('API security and errors', () => {
     const api = new Api(); const pending = api.request('/spaces'); api.clear(); resolve(new Response('[]'));
     await expect(pending).rejects.toBeInstanceOf(StaleRequest);
   });
+  it.each([false, true])('rejects a late decoded body after session replacement (PDF: %s)', async blob => {
+    const response = new Response('{}');
+    let finish!: (value: never) => void;
+    const decoding = vi.spyOn(response, blob ? 'blob' : 'json').mockImplementation(
+      () => new Promise<never>(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+    const api = new Api(); api.setSession(session);
+    const pending = api.request('/private-document', {}, blob);
+    await Promise.resolve();
+    expect(decoding).toHaveBeenCalledOnce();
+    api.clear(); api.setSession({ ...session, csrf_token: 'replacement-csrf' });
+    finish((blob ? new Blob(['private bytes']) : { content: 'private body' }) as never);
+    await expect(pending).rejects.toBeInstanceOf(StaleRequest);
+  });
   it('handles empty logout responses', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
     const api = new Api(); api.setSession(session);

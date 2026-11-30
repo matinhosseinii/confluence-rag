@@ -33,6 +33,9 @@ def test_real_private_bucket_roundtrip(minio_settings_override):
     # Uses MINIO_* settings, not a development bucket. Creates/removes only its
     # own random test bucket; never configure this against production storage.
     with storage() as client:
+        # Establish ownership before cleanup is armed. A collision must never
+        # lead to removal of an existing bucket or its objects.
+        client.make_bucket(bucket)
         try:
             ensure_private_bucket(client, bucket)
             ensure_private_bucket(client, bucket)

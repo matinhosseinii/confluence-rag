@@ -157,8 +157,8 @@ def stream_attachment(obj):
         if int(response.headers.get('Content-Length', -1)) != obj.size_bytes:
             raise ValueError('Object size mismatch')
         first = response.read(service.CHUNK)
-        if not first:
-            raise ValueError('Missing object bytes')
+        if not first or len(first) > obj.size_bytes:
+            raise ValueError('Missing or oversized object bytes')
     except Exception:
         close()
         fail(503, 'storage_unavailable', 'Attachment content unavailable')
