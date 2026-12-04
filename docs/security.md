@@ -61,6 +61,27 @@ The frontend keeps CSRF in memory and restores it through `/auth/me`. It uses
 relative URLs, same-origin credentials and fetch no-store. It does not read
 HttpOnly session tokens, persist service/session tokens, or log credentials.
 
+## AI browser-to-backend boundary
+
+The authenticated chat sidebar can call only three fixed `/api/v1/ai` routes:
+create a conversation, submit a turn, and read owner history. Unsafe calls use
+the same Origin and session-derived CSRF checks as other browser writes. Strict
+input models reject identity, role, model, and destination overrides.
+
+After live session validation, the backend releases its database transaction and
+mints a fresh 30-second HS256 assertion containing the user's UUID, configured
+issuer/audience, integer times, and a random `jti`. Browser cookies, CSRF values,
+and browser bearer headers are never forwarded. The signing secret is dedicated
+to RAG identity assertions. The fixed upstream client disables redirects and
+environment proxies and applies request, response, and timeout bounds. Turn
+submission is never retried automatically.
+
+Upstream bodies and exception details are not returned or logged. An upstream
+401/403 becomes a sanitized dependency 503 rather than a browser-facing 401, so
+it cannot clear a valid Mock KB session. Successful and error responses are
+no-store. Citation actions use only backend-validated document type/UUID fields;
+answer text and citation labels are ordinary escaped React text.
+
 ## Content authorization
 
 | Space mode | Non-admin read policy |

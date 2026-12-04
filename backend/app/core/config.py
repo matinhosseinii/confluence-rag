@@ -1,9 +1,10 @@
 from functools import lru_cache
 import math
 
-from pydantic import SecretStr, Field, model_validator
+from pydantic import SecretStr, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
+from urllib.parse import urlsplit
 
 
 class Settings(BaseSettings):
@@ -46,6 +47,20 @@ class Settings(BaseSettings):
     webhook_write_timeout_seconds: float = Field(default=5, gt=0, le=300)
     webhook_total_timeout_seconds: float = Field(default=10, gt=0, le=600)
 
+    rag_api_origin: str = "http://api:8000"
+    rag_identity_jwt_secret: SecretStr | None = None
+    rag_identity_jwt_issuer: str = "mock-kb"
+    rag_identity_jwt_audience: str = "rag-api"
+    rag_jwt_lifetime_seconds: int = Field(default=30, ge=1, le=60)
+    rag_connect_timeout_seconds: float = Field(default=3, gt=0, le=30)
+    rag_read_timeout_seconds: float = Field(default=130, gt=0, le=180)
+    rag_response_max_bytes: int = Field(default=1048576, ge=1024, le=4194304)
+
+    @field_validator('rag_identity_jwt_secret', mode='before')
+    @classmethod
+    def empty_rag_secret(cls, value):
+        return None if value == '' else value
+
     @model_validator(mode='after')
     def validate_webhook_pair(self):
         if self.webhook_url and not self.webhook_signing_secrets:
@@ -63,6 +78,17 @@ class Settings(BaseSettings):
         minimum_lease = self.webhook_total_timeout_seconds + self.webhook_lease_cleanup_margin_seconds
         if self.webhook_lease_seconds < minimum_lease:
             raise ValueError('webhook lease must cover overall timeout plus cleanup margin')
+        origin = urlsplit(self.rag_api_origin)
+        if (origin.scheme not in {'http', 'https'} or not origin.hostname or origin.username
+                or origin.password or origin.query or origin.fragment
+                or origin.path not in {'', '/'}):
+            raise ValueError('RAG_API_ORIGIN must be an HTTP(S) origin without credentials or a path')
+        if not all(math.isfinite(value) for value in (
+                self.rag_connect_timeout_seconds, self.rag_read_timeout_seconds)):
+            raise ValueError('RAG timing values must be finite')
+        if (self.rag_identity_jwt_secret is not None
+                and len(self.rag_identity_jwt_secret.get_secret_value()) < 32):
+            raise ValueError('RAG_IDENTITY_JWT_SECRET must contain at least 32 characters')
         return self
 
     @property

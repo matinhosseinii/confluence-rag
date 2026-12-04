@@ -21,3 +21,6 @@ router.include_router(integration_router)
 
 from app.api.routes.webhooks import router as webhooks_router
 router.include_router(webhooks_router)
+
+from app.api.routes.ai import router as ai_router
+router.include_router(ai_router)

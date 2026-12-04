@@ -89,6 +89,9 @@ and the MinIO secret placeholder, before starting anything. Do not commit `.env`
 | `WEBHOOK_BACKOFF_BASE_SECONDS`, `WEBHOOK_BACKOFF_MAX_SECONDS` | Full-jitter exponential retry bounds; a longer valid Retry-After becomes terminal rather than being shortened. |
 | `WEBHOOK_POLL_SECONDS`, `WEBHOOK_LEASE_SECONDS`, `WEBHOOK_LEASE_CLEANUP_MARGIN_SECONDS` | Due-work polling and abandoned-claim recovery; lease must cover the overall timeout plus cleanup margin. |
 | `WEBHOOK_*_TIMEOUT_SECONDS` | Separate connect/read/write and overall delivery deadlines. |
+| `RAG_API_ORIGIN` | Fixed backend-only RAG origin. The local shared network uses `http://api:8000`; use HTTPS with normal certificate verification across an untrusted network. |
+| `RAG_IDENTITY_JWT_SECRET` | Dedicated 32+ character secret shared only with RAG. Empty disables chat safely. Do not reuse session, webhook, or integration credentials. |
+| `RAG_IDENTITY_JWT_ISSUER`, `RAG_IDENTITY_JWT_AUDIENCE` | Must exactly match RAG identity-verifier settings. Defaults are `mock-kb` and `rag-api`. |
 
 Default Origin configuration:
 
@@ -110,6 +113,12 @@ gracefully with the corresponding Compose stop command; pending rows remain in
 PostgreSQL and expired in-progress leases recover on restart. The frontend is not
 a dependency. See [Integration](integration.md#webhook-notification-contract-version-10)
 for the wire/signature contract and terminal retry procedure.
+
+AI chat requires the external `mock-kb-network` and a running RAG Compose stack.
+The normal backend joins that network; the frontend does not. RAG's current
+Compose service name on the shared network is `api`, while Mock KB is reachable
+to RAG as `backend`. Keep both host ports loopback-bound. Configure the same
+identity JWT secret/issuer/audience in both stacks before enabling chat.
 
 ## 3. Build, start dependencies, and migrate
 

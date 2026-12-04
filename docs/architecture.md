@@ -3,8 +3,9 @@
 [README](../README.md) · [Deployment](deployment.md) · [Database](database.md) · [Security](security.md)
 
 Mock KB is a local, synthetic Persian documentation system. It provides source
-documents and authoritative access APIs for a future RAG service. It contains
-no RAG worker, embedding model, vector index, retriever, or answer generator.
+documents and authoritative access APIs for an external RAG service. It contains
+no RAG worker, embedding model, vector index, retriever, or answer generator;
+its backend exposes a narrow authenticated chat proxy to that separate service.
 This description follows the inspected source; runtime verification is tracked
 in [Testing](testing.md) and [Limitations](limitations.md).
 
@@ -15,8 +16,9 @@ flowchart LR
     Browser["Browser: Persian React UI"] -->|"localhost:5173"| Frontend["frontend: Vite / React / TypeScript"]
     Browser -->|"localhost:8000: API or OpenAPI"| Backend["backend: FastAPI modular monolith"]
     Frontend -->|"relative /api requests proxied to backend:8000"| Backend
-    Future["Future trusted RAG backend: not implemented"] -.->|"service Bearer token over reachable API"| Backend
-    Worker["webhook-worker: optional notification delivery"] -->|"signed metadata-only POST"| Future
+    RAG["External RAG API"] -->|"service Bearer token: ingestion and permission checks"| Backend
+    Backend -->|"short-lived user JWT: fixed chat operations"| RAG
+    Worker["webhook-worker: optional notification delivery"] -->|"signed metadata-only POST"| RAG
     Default["Compose default network"]
     Private["Compose private network: internal=true"]
     DB["db: PostgreSQL 17"]
@@ -25,6 +27,8 @@ flowchart LR
     Frontend -.- Default
     Backend -.- Default
     Backend -.- Private
+    Backend -.- Integration["External mock-kb-network"]
+    RAG -.- Integration
     Worker -.- Default
     Worker -.- Private
     DB -.- Private
@@ -51,8 +55,8 @@ Docker startup dependencies gate initial readiness, not subsequent recovery.
 
 | Component | Responsibility and source |
 | --- | --- |
-| React frontend | Session restoration, Persian RTL forms, space/page navigation, plain Markdown source view, edits and PDF actions; [frontend/src](../frontend/src). |
-| FastAPI | Human authentication, admin actions, current content authorization, validated uploads, PDF proxy, integration API; [backend/app/api](../backend/app/api). |
+| React frontend | Session restoration, Persian RTL forms, space/page navigation, chat lifecycle, citation actions, plain Markdown source view, edits and PDF actions; [frontend/src](../frontend/src). |
+| FastAPI | Human authentication, admin actions, current content authorization, validated uploads, PDF proxy, integration API, and the fixed RAG chat proxy; [backend/app/api](../backend/app/api). |
 | PostgreSQL | Users/groups, session/token hashes, page source, metadata, permissions, transactional events/audits; [models](../backend/app/db/models.py). |
 | MinIO | Private immutable PDF bytes; no browser URLs or user access credentials. |
 | One-shot tools | Explicit migration, bootstrap account provisioning, owned synthetic seed/reset; no startup seeding or schema creation. |

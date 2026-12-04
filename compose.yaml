@@ -32,6 +32,11 @@ x-backend-environment: &backend-environment
   WEBHOOK_READ_TIMEOUT_SECONDS: ${WEBHOOK_READ_TIMEOUT_SECONDS:-5}
   WEBHOOK_WRITE_TIMEOUT_SECONDS: ${WEBHOOK_WRITE_TIMEOUT_SECONDS:-5}
   WEBHOOK_TOTAL_TIMEOUT_SECONDS: ${WEBHOOK_TOTAL_TIMEOUT_SECONDS:-10}
+  RAG_API_ORIGIN: ${RAG_API_ORIGIN:-http://api:8000}
+  # Empty keeps non-AI tooling usable; AI routes fail closed until configured.
+  RAG_IDENTITY_JWT_SECRET: ${RAG_IDENTITY_JWT_SECRET:-}
+  RAG_IDENTITY_JWT_ISSUER: ${RAG_IDENTITY_JWT_ISSUER:-mock-kb}
+  RAG_IDENTITY_JWT_AUDIENCE: ${RAG_IDENTITY_JWT_AUDIENCE:-rag-api}
 
 services:
   db:
@@ -72,7 +77,12 @@ services:
     environment: *backend-environment
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
-    networks: [default, private]
+    networks:
+      default:
+      private:
+      rag-integration:
+        aliases:
+          - mock-kb-api
     depends_on:
       db:
         condition: service_healthy

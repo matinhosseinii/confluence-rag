@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Api, ApiError, ignored, message } from './api';
 import type { Page, Session, Space } from './types';
 import PagePanel from './PagePanel';
 import Admin, { Permissions, SpaceForm } from './administration';
+import ChatSidebar from './ChatSidebar';
 
 // Iterative traversal avoids a JS call-stack limit for deep page hierarchies.
 export function navigation(pages: Page[]) {
@@ -37,6 +38,7 @@ export default function Workspace({ api, user, onIdentityChanged }: { api: Api; 
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
   const [panelRevision, setPanelRevision] = useState(0);
+  const citationTarget = useRef<{ spaceId: string; pageId: string } | null>(null);
   const write = user.role !== 'viewer';
   const space = spaces.find(s => s.id === spaceId);
   function failure(e: unknown) {
@@ -58,10 +60,29 @@ export default function Workspace({ api, user, onIdentityChanged }: { api: Api; 
     if (!spaceId) return;
     const controller = new AbortController(); setLoading(true); setError('');
     api.all<Page>(`/spaces/${spaceId}/pages`, controller.signal).then(values => {
-      if (!controller.signal.aborted) setPages(values);
+      if (!controller.signal.aborted) {
+        setPages(values);
+        const target = citationTarget.current;
+        if (target?.spaceId === spaceId && values.some(page => page.id === target.pageId)) {
+          setSelected(target.pageId); setPanelRevision(r => r + 1); citationTarget.current = null;
+        }
+      }
     }).catch(failure).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [api, spaceId, revision]);
+  async function openCitation(pageId: string) {
+    setError('');
+    try {
+      const page = await api.request<Page>(`/pages/${pageId}`);
+      citationTarget.current = { spaceId: page.space_id, pageId: page.id };
+      setCreating(false);
+      if (spaceId === page.space_id && pages.some(item => item.id === page.id)) {
+        citationTarget.current = null; setSelected(page.id); setPanelRevision(r => r + 1);
+      } else if (spaceId === page.space_id) {
+        setRevision(r => r + 1);
+      } else setSpaceId(page.space_id);
+    } catch (e) { failure(e); }
+  }
   async function create(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError('');
     try {
@@ -98,5 +119,6 @@ export default function Workspace({ api, user, onIdentityChanged }: { api: Api; 
       </details>}
     </section></div>
     {user.role === 'admin' && <Admin api={api} onChanged={onIdentityChanged} />}
+    <ChatSidebar api={api} onPage={openCitation} />
   </>;
 }
