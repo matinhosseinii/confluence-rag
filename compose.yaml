@@ -101,7 +101,10 @@ services:
     command: ["python", "-m", "app.webhooks.worker"]
     restart: unless-stopped
     profiles: [webhook]
-    networks: [default, private]
+    networks:
+    - default
+    - private
+    - rag-integration
     depends_on:
       db:
         condition: service_healthy
@@ -140,3 +143,6 @@ volumes:
 networks:
   private:
     internal: true
+  rag-integration:
+    external: true
+    name: mock-kb-network
