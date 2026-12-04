@@ -7,6 +7,95 @@ pipeline. All routes below are relative to `/api/v1/integration` and defined in
 [integration.py](../backend/app/api/routes/integration.py). Interactive schemas
 are available at `/docs` and `/openapi.json` on the running backend.
 
+## Webhook notification contract (version 1.0)
+
+Webhooks are an optional low-latency hint. The durable change feed remains the
+only authoritative source: on every valid notification, the receiver replays
+`GET /changes?after=<its durable checkpoint>` until caught up. It must not treat
+the notification as a document mutation or advance a checkpoint merely because
+the webhook arrived.
+
+The worker sends `POST` to the single backend-controlled `WEBHOOK_URL`, with
+redirect following disabled and `Content-Type: application/json`. JSON is UTF-8,
+sorted by key, compact (no insignificant whitespace), and contains exactly:
+
+```json
+{"checkpoint":42,"delivery_id":"11111111-1111-4111-8111-111111111111","event_timestamp":"2026-01-01T00:00:01Z","schema_version":"1.0"}
+```
+
+`delivery_id` is the stable outbox UUID and remains unchanged across attempts;
+`checkpoint` is the strictly increasing, possibly non-consecutive change-event
+sequence that caused this notification. `event_timestamp` is the UTC event time.
+No body/title/user/group/permission/PDF data or credential is present.
+
+Headers are:
+
+- `X-Mock-KB-Webhook-Delivery`: the same stable UUID.
+- `X-Mock-KB-Webhook-Timestamp`: Unix time in whole seconds as ASCII decimal.
+- `X-Mock-KB-Webhook-Signature`: `v1=<lowercase hex HMAC-SHA256>`.
+
+The exact signing input is `ASCII(timestamp) || 0x2e || exact_request_body_bytes`.
+The HMAC key is the UTF-8 signing secret. Receivers must verify the timestamp is
+within their configured window (the producer publishes
+`WEBHOOK_TIMESTAMP_WINDOW_SECONDS`, default 300), calculate against the exact raw
+body before JSON parsing, and use constant-time comparison. During rotation,
+place the new secret first in `WEBHOOK_SIGNING_SECRETS` and retain old secrets
+after it until the maximum delivery/replay window has elapsed. The producer signs
+only with the first secret; the provided verifier accepts every configured secret.
+Webhook secrets are independent of integration service-account tokens.
+
+Any HTTP 2xx is an acknowledgment. All other statuses are failures. Only 408,
+425, 429, 500, 502, 503 and 504 are retried; a valid `Retry-After` delta or HTTP
+date is never shortened. A value beyond the configured maximum becomes terminal
+instead of retrying early. Transport/timeouts retry with full-jitter exponential
+backoff. Other statuses, invalid destinations, and retry exhaustion become terminal. Receivers must store/process by `delivery_id`
+idempotently: a crash can produce the same signed notification more than once.
+
+## Delivery configuration and operations
+
+Set a URL only when a receiver exists. `WEBHOOK_ALLOWED_HOSTS` is a JSON list of
+exact destination hostnames. HTTPS is mandatory and every resolved address must
+be public unless `WEBHOOK_ALLOW_PRIVATE_DEV=true`; that development flag also
+allows HTTP and private Compose service addresses. URL credentials/fragments are
+rejected, resolution is checked before every attempt, and the connection is made
+directly to the selected validated IP. HTTPS still uses the configured hostname
+for `Host`, SNI and certificate verification. There is no second DNS lookup,
+redirect following, connection pool, or environment-proxy use. Never enable the
+development exception for an untrusted deployment.
+
+One absolute wall-clock deadline covers DNS resolution, TCP connection, TLS
+handshake, request transmission/backpressure and receipt of the complete HTTP
+response-header block. TCP/TLS/write/read operations are nonblocking and are
+cancelled by that deadline; timeout handling aborts the transport before the
+database claim is released. A resolver call that outlives the deadline runs only
+in a disposable daemon thread and cannot open a socket; resolver threads are
+globally capped to prevent accumulation. Requests are capped at
+16 KiB of payload and response headers at 64 KiB; response bodies are not read.
+
+`WEBHOOK_CONCURRENCY`, `WEBHOOK_MAX_ATTEMPTS`, base/maximum backoff, poll/lease
+intervals, cleanup margin, and connect/read/write/overall timeouts are independently bounded
+in `.env.example`. Start with:
+
+```bash
+docker compose --profile webhook up -d --no-build webhook-worker
+```
+
+SIGTERM/SIGINT stops new claims and allows active bounded requests to finish.
+Thus shutdown waits no longer than active real request deadlines plus database
+cleanup; abandoned claims remain recoverable by lease expiry.
+The worker does not need the frontend. PostgreSQL retains pending/retry/terminal
+state over restarts; an expired lease recovers a claim abandoned by a killed
+worker. Multiple workers safely use `SKIP LOCKED`.
+
+An authenticated administrator can read safe counters from
+`GET /api/v1/webhooks/status`. It reports pending, in-progress, succeeded,
+retryable and terminal counts, oldest pending age, and attempt totals/maxima.
+`POST /api/v1/webhooks/{delivery_id}/retry` resets only a terminal delivery to
+pending; it never edits or recreates the authoritative change event. These human
+operations use the normal session, trusted Origin and CSRF controls. Persisted
+errors and worker logs contain categories only, never response bodies, payloads,
+URLs or secrets.
+
 ## Authenticate as a service
 
 Provision/revoke explicitly against the intended database:

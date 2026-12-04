@@ -16,6 +16,7 @@ flowchart LR
     Browser -->|"localhost:8000: API or OpenAPI"| Backend["backend: FastAPI modular monolith"]
     Frontend -->|"relative /api requests proxied to backend:8000"| Backend
     Future["Future trusted RAG backend: not implemented"] -.->|"service Bearer token over reachable API"| Backend
+    Worker["webhook-worker: optional notification delivery"] -->|"signed metadata-only POST"| Future
     Default["Compose default network"]
     Private["Compose private network: internal=true"]
     DB["db: PostgreSQL 17"]
@@ -24,11 +25,14 @@ flowchart LR
     Frontend -.- Default
     Backend -.- Default
     Backend -.- Private
+    Worker -.- Default
+    Worker -.- Private
     DB -.- Private
     Minio -.- Private
     Tools -.- Private
     Backend --> DB
     Backend --> Minio
+    Worker --> DB
     Tools --> DB
     Tools -->|"seed only"| Minio
 ```
@@ -52,6 +56,7 @@ Docker startup dependencies gate initial readiness, not subsequent recovery.
 | PostgreSQL | Users/groups, session/token hashes, page source, metadata, permissions, transactional events/audits; [models](../backend/app/db/models.py). |
 | MinIO | Private immutable PDF bytes; no browser URLs or user access credentials. |
 | One-shot tools | Explicit migration, bootstrap account provisioning, owned synthetic seed/reset; no startup seeding or schema creation. |
+| Webhook worker | Optional asynchronous HTTPS notifications from the PostgreSQL outbox; no document payloads and no broker. |
 
 ## Human request processing
 
@@ -155,6 +160,13 @@ the mutation transaction. Before allocating a sequence they take transaction
 advisory lock `42005001`, held through commit/rollback. This prevents a late
 commit from appearing behind a consumed cursor; rollback gaps are allowed.
 The mechanism serializes event writers and is not a throughput optimization.
+
+An independent trigger on `change_events` inserts one webhook outbox row for
+each event without modifying the authoritative capture function. A separate
+bounded-concurrency worker leases rows with PostgreSQL locking and sends a signed
+notification containing only a stable delivery ID, sequence watermark and time.
+Delivery failure cannot roll back the mutation. Webhooks only wake the consumer;
+loss, delay and duplication are repaired through authoritative change-feed replay.
 
 The future RAG service must use the [integration API](integration.md), maintain
 its own index and checkpoints, and check current permissions before exposing

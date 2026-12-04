@@ -149,6 +149,29 @@ A database failure returns a non-success response; future consumers must treat
 timeouts, errors, missing decisions and invalid responses as denial, never allow.
 No stale index permission cache may be the sole disclosure authority.
 
+## Webhook boundary
+
+Webhook destinations and secrets exist only in backend/worker environment
+configuration. There is no browser configuration API. Production destinations
+require HTTPS, an exact allowed hostname, no URL credentials/fragments, public
+DNS answers checked before every attempt, a socket pinned to the validated IP,
+hostname-preserving TLS verification, and no redirects or environment proxies. Private/HTTP targets
+require the explicit local-development flag for Compose compatibility. Treat DNS,
+the receiver and its network path as deployment trust inputs; the worker does not
+provide general-purpose URL fetching.
+
+The overall deadline spans resolution through response headers. Network phases
+use cancellable nonblocking I/O, and deadline cleanup aborts the transport before
+delivery state changes. Payload and response-header limits bound memory; response
+bodies are neither buffered nor logged.
+
+HMAC-SHA256 authenticates the exact bytes plus a Unix timestamp under a separate
+rotatable secret. It does not encrypt the transport or replace TLS. Notifications
+contain no content or access details. Receivers must enforce a freshness window,
+constant-time comparison, duplicate suppression and authoritative feed replay.
+Worker persistence/logging uses only safe error categories, never HTTP response
+bodies, signing keys, service tokens or event content.
+
 Validation errors omit submitted inputs. Database errors return sanitized 503s;
 storage paths avoid exception details and keys in responses/warnings. Mutation
 events/audits allowlist metadata fields. There is no per-read audit trail,

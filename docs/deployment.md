@@ -82,6 +82,13 @@ and the MinIO secret placeholder, before starting anything. Do not commit `.env`
 | `SESSION_TTL_SECONDS` | Default 28800, configurable 60–604800; absolute session expiry. |
 | `ATTACHMENT_MAX_BYTES` | Default 10485760 (10 MiB), configurable 1024–104857600. |
 | `SEED_PASSWORD` | Leave empty for unseeded development; only explicit seed apply uses it. See Demo. |
+| `WEBHOOK_URL`, `WEBHOOK_ALLOWED_HOSTS` | Optional backend-controlled receiver URL and JSON exact-host allowlist. Production requires HTTPS/public resolution. |
+| `WEBHOOK_SIGNING_SECRETS` | JSON array of dedicated secrets; first signs, later values support receiver-side rotation verification. Never reuse a service token. |
+| `WEBHOOK_ALLOW_PRIVATE_DEV` | Default false. Only true permits HTTP/private addresses for an explicitly trusted local Compose receiver. |
+| `WEBHOOK_CONCURRENCY`, `WEBHOOK_MAX_ATTEMPTS` | Bounded parallel delivery and total attempts per delivery. |
+| `WEBHOOK_BACKOFF_BASE_SECONDS`, `WEBHOOK_BACKOFF_MAX_SECONDS` | Full-jitter exponential retry bounds; a longer valid Retry-After becomes terminal rather than being shortened. |
+| `WEBHOOK_POLL_SECONDS`, `WEBHOOK_LEASE_SECONDS`, `WEBHOOK_LEASE_CLEANUP_MARGIN_SECONDS` | Due-work polling and abandoned-claim recovery; lease must cover the overall timeout plus cleanup margin. |
+| `WEBHOOK_*_TIMEOUT_SECONDS` | Separate connect/read/write and overall delivery deadlines. |
 
 Default Origin configuration:
 
@@ -96,6 +103,14 @@ this root `.env` when run outside Compose. Exported shell variables can override
 `.env`; avoid carrying temporary/demo/test credential overrides into a development
 Compose invocation. `POSTGRES_HOST=db` and port 5432 are set by Compose.
 
+Webhook delivery is disabled while `WEBHOOK_URL` is empty. After configuring a
+receiver and applying migration `0005_webhook_outbox`, start the optional worker
+with `docker compose --profile webhook up -d --no-build webhook-worker`. Stop it
+gracefully with the corresponding Compose stop command; pending rows remain in
+PostgreSQL and expired in-progress leases recover on restart. The frontend is not
+a dependency. See [Integration](integration.md#webhook-notification-contract-version-10)
+for the wire/signature contract and terminal retry procedure.
+
 ## 3. Build, start dependencies, and migrate
 
 Run from the repository root, in order:
@@ -109,7 +124,7 @@ docker compose --profile tools run --rm --no-deps migrate
 docker compose run --rm --no-deps backend alembic current
 ```
 
-Expected migration head: `0004_integration`. Migration is a one-shot explicit
+Expected migration head: `0005_webhook_outbox`. Migration is a one-shot explicit
 operation; API startup never creates tables or applies migrations. Stop if it
 fails. `--no-deps` on tools avoids unrelated service startup after dependencies
 are already healthy. Builds install dependencies inside images. PostgreSQL is

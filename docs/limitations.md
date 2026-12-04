@@ -4,8 +4,8 @@
 
 ## Implemented versus verified
 
-Commits 1–8 are present in the inspected repository; Commit 9 reorganizes
-documentation only. Source inspection confirms the components/routes/settings
+The baseline milestones and the webhook producer/outbox implementation are
+present in the inspected repository. Source inspection confirms the components/routes/settings
 described in these guides. It does not establish that a clean-machine build,
 migration, seeded demo or full test run succeeds. No runtime commands or tests
 were executed for this documentation milestone. Prior README sections also
@@ -14,7 +14,7 @@ included; do not infer verification from a milestone being implemented.
 
 Implemented features include human sessions/CSRF, operational roles, current
 hierarchical group authorization, page editing/conflicts/soft deletion, private
-PDF proxy/storage, metadata-only change events/audits, service access checks,
+PDF proxy/storage, metadata-only change events/audits, durable webhook notifications, service access checks,
 Persian RTL UI, and the 8/3/4/20/5 synthetic fixture with 18 evaluation cases.
 The [testing guide](testing.md) distinguishes pure/mocked tests from PostgreSQL,
 real-storage, font-dependent and manual verification.
@@ -92,8 +92,8 @@ Deadlocks/statement timeouts may abort an operation atomically. There is no
 stress-test or throughput guarantee. Event safety assumes intact triggers,
 sequence/history and no pruning before consumers have processed events.
 
-Sessions expire/revoke but are not automatically purged. Audit/event/object
-retention, cleanup, backups and emergency account recovery require trusted
+Sessions expire/revoke but are not automatically purged. Audit/event/object and
+successful webhook-delivery retention, cleanup, backups and emergency account recovery require trusted
 operator procedures. There is no backup automation; persistent volumes are not
 backups. Audit history/seed manifests are not tamper-proof against a DB superuser,
 and integration reads do not create per-document audit records.
@@ -107,6 +107,20 @@ automatic token expiry/rotation, last-admin protection, certificate/TLS proxy
 deployment, secret-management system, or monitoring/reconciliation service.
 Bootstrap refuses any existing admin, even disabled; preserve working access.
 OpenAPI and health endpoints are accessible without login.
+
+Webhook HMAC authenticates notifications but does not encrypt them; TLS remains
+mandatory outside explicit local development. There is no mTLS, certificate
+pinning, dedicated egress proxy or automatic signing-secret rotation. DNS and
+the configured receiver remain deployment trust inputs. The worker validates
+all answers, pins each attempt to a validated literal address, preserves hostname
+certificate verification, and disables redirects/environment proxies, but this
+local MVP is not a general hardened outbound-fetch service.
+Timed-out DNS work may finish in a daemon resolver thread after the delivery has
+already failed; its result is discarded and it cannot initiate a connection.
+These resolver threads are capped; if every slot is stuck, later attempts fail
+retryably instead of creating unbounded threads.
+Only the first validated address is attempted per delivery attempt. There is no
+connection reuse, HTTP/2, mTLS or certificate pinning.
 
 Automated tests cover chosen examples and injected faults; mocked UI tests do
 not establish real browser/network behavior. Independent-process event replay

@@ -196,7 +196,7 @@ docker compose -f compose.yaml -f .env.demo.compose.yaml --profile tools run --r
 docker compose -f compose.yaml -f .env.demo.compose.yaml run --rm --no-deps demo-backend alembic current
 ```
 
-Expected head is `0004_integration`, applied **only to mock_kb_demo** by
+Expected head is `0005_webhook_outbox`, applied **only to mock_kb_demo** by
 demo-migrate. Base `migrate` still points to the development database; do not
 use it for this step. Verify selected non-secret settings before seed:
 

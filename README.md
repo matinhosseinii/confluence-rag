@@ -9,7 +9,7 @@ The stack is FastAPI/Python, SQLAlchemy/Alembic, PostgreSQL 17, private MinIO,
 and React/TypeScript/Vite with a Persian RTL interface, deployed through Docker
 Compose. It includes server-managed sessions and CSRF, admin/editor/viewer
 roles, current permission checks, optimistic editing, cascade soft deletion,
-durable change events/audits, service integration APIs, and synthetic fixtures
+durable change events/audits, a transactional webhook outbox, service integration APIs, and synthetic fixtures
 (8 users, 3 groups, 4 spaces, 20 pages, 5 PDFs, 18 evaluation cases).
 
 ## Quick start
@@ -39,7 +39,7 @@ docker compose run --rm --no-deps backend python -m app.cli create-admin local-a
 docker compose up -d --no-build --wait backend frontend
 ```
 
-Expected migration head: `0004_integration`. Administrator provisioning prompts
+Expected migration head: `0005_webhook_outbox`. Administrator provisioning prompts
 for a password and refuses if any admin already exists. Open
 <http://localhost:5173> and <http://localhost:8000/docs>. Start with an empty
 workspace or follow the [separate seeded demo](docs/demo.md) on ports 8001/5174.

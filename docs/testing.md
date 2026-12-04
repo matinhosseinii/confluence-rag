@@ -24,6 +24,15 @@ The event test instead owns `event_test_<random UUID>` with independent
 connections and real commits. Its contention test needs at least three
 connections and visibility of its own PostgreSQL backend locks.
 
+`test_webhooks.py` covers atomic outbox rollback/commit, preservation of 0004's
+capture function, the independent outbox trigger, signature bytes,
+timestamp/rotation checks, IP-pinned delivery under DNS rebinding, hostname TLS
+verification, acknowledgments, duplicates, Retry-After boundaries/non-finite
+values, slow TLS handshakes, request backpressure, slow response headers,
+timeout-before-claim-release cleanup, timeouts/exhaustion, redirects, safe logging, lease/deadline validation,
+off-loop database completion, lease recovery, concurrent claims and administrator
+recovery controls. HTTP delivery is mocked; database cases use isolated random schemas.
+
 `TEST_DATABASE_URL` is opt-in and used directly; tests do not enforce the database
 name. The operator must supply the disposable target. The recipe constructs it
 inside the test container with SQLAlchemy URL encoding, without printing a

@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, Uuid
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
@@ -137,6 +137,31 @@ class ChangeEvent(Base):
     resource_type: Mapped[str] = mapped_column(String(30))
     resource_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     payload: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class WebhookDeliveryState(str, enum.Enum):
+    pending = 'pending'
+    in_progress = 'in_progress'
+    succeeded = 'succeeded'
+    terminal = 'terminal'
+
+
+class WebhookOutbox(Base):
+    __tablename__ = 'webhook_outbox'
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    change_sequence: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey('change_events.sequence', ondelete='RESTRICT'), unique=True)
+    event_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[WebhookDeliveryState] = mapped_column(
+        Enum(WebhookDeliveryState, name='webhook_delivery_state'),
+        default=WebhookDeliveryState.pending, server_default='pending', index=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    claim_token: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    last_error_category: Mapped[str | None] = mapped_column(String(80))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
