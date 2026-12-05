@@ -209,35 +209,24 @@ they contain credentials. MINIO_ACCESS_KEY/MINIO_SECRET_KEY are the host-side
 variables. MINIO_ROOT_USER/MINIO_ROOT_PASSWORD are MinIO server container settings,
 not replacement names for application configuration.
 
-## 4. Obtain a licensed font and apply the fixture
+## 4. Apply the bundled fixture
 
-Obtain a Persian-capable TrueType **TTF** from an openly licensed source, for
-example a Noto Naskh Arabic release from the [Noto Arabic project](https://github.com/notofonts/arabic).
-Review the included OFL license and PDF embedding/redistribution permissions.
-Choose a static TTF supported by the generator; do not rename OTF/WOFF to TTF.
-The repository includes no font, automatic font download, or generated PDFs.
-Record the release, font SHA-256 and dependency/image versions for reproducibility.
-
-Use a dedicated local font copy, not a system font or file shared by running
-services: `:Z` relabels that copy for SELinux container access on AlmaLinux.
+All five Persian PDFs are [bundled with the backend](../backend/app/seed/fixtures/pdfs/README.md),
+including their embedded font subsets and SIL OFL license notice. Seeding needs
+no font download, installation, license flag or volume mount. Optional developer
+regeneration is documented alongside the PDFs.
 
 ```bash
-read -r -p 'Absolute path to the licensed test-copy TTF: ' KB_DEMO_FONT
-test -f "$KB_DEMO_FONT"
-sha256sum "$KB_DEMO_FONT"
 read -r -s -p 'Shared synthetic account password (policy minimum, default 12): ' SEED_PASSWORD
 printf '\n'
 export SEED_PASSWORD
-docker compose -f compose.yaml -f .env.demo.compose.yaml --profile tools run --rm --no-deps \
-  --volume "$KB_DEMO_FONT:/seed-font/Persian.ttf:ro,Z" demo-seed apply --font-license-confirmed
-# Idempotency: only the first creation needs a font mount.
-docker compose -f compose.yaml -f .env.demo.compose.yaml --profile tools run --rm --no-deps demo-seed apply --font-license-confirmed
+docker compose -f compose.yaml -f .env.demo.compose.yaml --profile tools run --rm --no-deps demo-seed apply
+# Idempotency:
+docker compose -f compose.yaml -f .env.demo.compose.yaml --profile tools run --rm --no-deps demo-seed apply
 unset SEED_PASSWORD
 ```
 
-Stop if the file check or first apply fails; do not continue blindly. The CLI
-defaults to `/seed-font/Persian.ttf` and accepts `--font` for another container
-path. License confirmation is operator attestation, not automated legal review.
+Stop if the first apply fails; do not continue blindly.
 The first success reports 8/3/4/20/5 creation; the repeat reports already present.
 The password must be nonempty, satisfy PASSWORD_MIN_LENGTH and be at most 1024
 characters. The host shell export applies to demo-seed without changing `.env`.
@@ -330,18 +319,18 @@ revokes their sessions, soft-deletes twenty pages/five PDFs, makes four spaces
 private, increments page versions and appends a state record. It retains all
 rows, passwords, groups/memberships, stored PDF objects, audit history and
 events/tombstones. A repeated reset is a no-op. A later apply (with a valid
-SEED_PASSWORD and license confirmation) verifies and reactivates the exact
+SEED_PASSWORD) verifies and reactivates the exact
 retired fixture, preserving IDs/passwords/objects and incrementing page versions;
 it does not restore old sessions or repair edited fixture data.
 
-To reactivate an intact retired fixture, no font mount is needed:
+To reactivate an intact retired fixture:
 
 ```bash
 read -r -s -p 'Valid synthetic fixture password setting: ' SEED_PASSWORD
 printf '\n'
 export SEED_PASSWORD
 docker compose -f compose.yaml -f .env.demo.compose.yaml --profile tools run --rm --no-deps \
-  demo-seed apply --font-license-confirmed
+  demo-seed apply
 unset SEED_PASSWORD
 ```
 
@@ -362,5 +351,5 @@ docker compose -f compose.yaml -f .env.demo.compose.yaml stop demo-frontend demo
 Do not use `down`, `down -v`, database drops, bucket purges or broad container
 cleanup to stop the demo. Shared development servers/volumes and persistent demo
 data remain. This override is a source-reviewed recipe that requires runtime
-verification of Compose merging, image builds, migrations, seed, font and browser
+verification of Compose merging, image builds, migrations, seed, PDF and browser
 behavior; no clean-machine or coexistence runtime result is claimed.

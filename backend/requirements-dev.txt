@@ -1,3 +1,4 @@
 -r requirements.txt
+-r requirements-pdf.txt
 pytest>=8,<10
 httpx2>=2.16.2,<3

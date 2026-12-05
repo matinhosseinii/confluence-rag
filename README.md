@@ -57,7 +57,7 @@ docker compose logs --tail 100 backend frontend
 
 Health should report PostgreSQL/MinIO healthy; it does not verify migrations,
 bucket contents or security. Follow [Testing](docs/testing.md) for pytest,
-Vitest, TypeScript/build checks, disposable **mock_kb_test**, real-storage/font
+Vitest, TypeScript/build checks, disposable **mock_kb_test**, real-storage/PDF
 opt-ins, skip reasons and manual scenarios. Do not run tests against development
 or persistent demo resources.
 
@@ -71,7 +71,7 @@ or persistent demo resources.
 | [Integration](docs/integration.md) | Service API schemas/examples, enumeration, replay, checkpoints and future RAG responsibilities. |
 | [Deployment](docs/deployment.md) | Sequential AlmaLinux installation/setup, migrations, provisioning, persistence and recovery. |
 | [Testing](docs/testing.md) | Isolated test environments, regression coverage, failure injection and verification commands. |
-| [Demo](docs/demo.md) | Reproducible local-only override, licensed font, fixtures, idempotency, ownership and logical reset. |
+| [Demo](docs/demo.md) | Reproducible local-only override, bundled Persian PDFs, fixtures, idempotency, ownership and logical reset. |
 | [Limitations](docs/limitations.md) | Implemented versus verified behavior, reproducibility limits and deferred hardening. |
 
 [MOCK_KB_SPEC.md](MOCK_KB_SPEC.md) and

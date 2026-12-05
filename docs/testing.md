@@ -43,8 +43,7 @@ Run serially; parallel-worker isolation/performance is not established.
 | --- | --- |
 | TEST_DATABASE_URL | PostgreSQL API, seed and ordering cases skip. Pure tests still run. |
 | TEST_DISPOSABLE_MINIO=yes | Real MinIO roundtrip skips; mock-storage tests still run. |
-| TEST_SEED_FONT | Real Persian PDF generation and real seeded MinIO roundtrip skip. |
-| Any real-seed requirement missing | The real seeded MinIO case needs DB + MinIO opt-in + font together. |
+| Any real-seed requirement missing | The real seeded MinIO case needs DB + MinIO opt-in together; no external font is needed. |
 
 Use `-rs` to show skip reasons. A green run with integration skips is not a full
 integration result. A failed setup can leave its random schema/bucket behind;
@@ -67,7 +66,7 @@ docker run --rm --network none "${KB_TEST_RUN}-backend" python -m pytest -v -rs
 The backend build's INSTALL_DEV flag includes
 [requirements-dev.txt](../backend/requirements-dev.txt). pytest's working directory
 is `/app` (the backend directory copied by the Dockerfile); `pytest.ini` sets
-tests/ and pythonpath. Pure coverage includes mocked health, PDF layout logic,
+tests/ and pythonpath. Pure coverage includes mocked health, bundled PDF extraction,
 bounded PDF parser tests, and isolated failure/stream tests. Some pure tests
 launch the real bounded PDF validation subprocess; none needs a running API server.
 
@@ -103,19 +102,16 @@ test "$KB_TEST_HEALTH" = healthy
 Stop if password validation or readiness fails. The function below always targets
 test-db/mock_kb_test. It constructs TEST_DATABASE_URL only inside the container,
 and leaves normal PostgreSQL/MinIO environment variables scoped to the Docker
-invocation. Empty optional flags mean real storage/font cases skip initially.
+invocation. Empty optional flags mean real storage cases skip initially.
 
 ```bash
 KB_TEST_MINIO_OPT_IN=
-KB_TEST_FONT_PATH=
-KB_TEST_MOUNTS=()
 kb_pytest() {
   docker run --rm --network "$KB_TEST_NETWORK" \
     -e POSTGRES_PASSWORD="$KB_TEST_PASSWORD" \
     -e TEST_DISPOSABLE_MINIO="$KB_TEST_MINIO_OPT_IN" \
     -e MINIO_ENDPOINT=test-minio:9000 -e MINIO_ACCESS_KEY=mock-kb-test \
     -e MINIO_SECRET_KEY="$KB_TEST_PASSWORD" -e MINIO_SECURE=false \
-    -e TEST_SEED_FONT="$KB_TEST_FONT_PATH" "${KB_TEST_MOUNTS[@]}" \
     "${KB_TEST_RUN}-backend" python -c '
 import os, sys, pytest
 from sqlalchemy import URL
@@ -167,25 +163,22 @@ KB_TEST_MINIO_OPT_IN=yes
 kb_pytest tests/test_attachment_storage.py -v -rs
 ```
 
-Stop if readiness fails. For actual Persian generation and seeded roundtrip,
-obtain a licensed dedicated TTF copy as described in [Demo](demo.md#4-obtain-a-licensed-font-and-apply-the-fixture):
+Stop if readiness fails. Seed tests use the bundled Persian PDFs; no external
+font or font mount is needed:
 
 ```bash
-read -r -p 'Absolute path to the licensed test-copy TTF: ' KB_TEST_FONT
-test -f "$KB_TEST_FONT"
-KB_TEST_FONT_PATH=/seed-font/Persian.ttf
-KB_TEST_MOUNTS=(--volume "$KB_TEST_FONT:/seed-font/Persian.ttf:ro,Z")
-kb_pytest tests/test_seed.py tests/test_seed_pdfs.py -v -rs
+kb_pytest tests/test_seed.py tests/test_seed_pdfs.py tests/test_security_seed.py -v -rs
 kb_pytest -v -rs
 ```
 
-`test_real_persian_pdf_generation` checks structural validity and presence of
-Persian text, not correct logical extraction order. `test_seed_with_real_disposable_minio`
-checks real creation, idempotency, object hashes, logical retirement/reactivation
-and owned-bucket cleanup. It still requires separate visual/extraction review.
-For retained PDF artifacts, use a dedicated empty review directory as
-`--basetemp` in a reviewed mounted path; pytest manages/removes that path's
-contents. Never point basetemp at data you need to preserve.
+`test_seed_pdfs.py` checks the bundled inventory, PDF structure, title/author
+metadata and PyMuPDF-extracted Persian paragraphs against PDFS, including PDF-only facts
+and numbers. Its CLI test requires no font or renderer. Seed tests use the real
+bundled bytes with mock storage, cover permissions/idempotency/reset, and skip
+only when the disposable database is unavailable. The optional real seeded MinIO
+case checks creation, idempotency, hashes and retirement/reactivation with the
+same bundled files. Review PDF appearance separately. Optional developer
+regeneration is described in the [fixture README](../backend/app/seed/fixtures/pdfs/README.md).
 
 ## Frontend tests, type checking and build
 
@@ -214,8 +207,8 @@ limits before treating two builds as identical.
 | [test_integration.py](../backend/tests/test_integration.py), [test_security_integration.py](../backend/tests/test_security_integration.py) | Service-only reads, current batch decisions, deleted-resource denial, malformed batches, metadata/body/key boundaries and deterministic replay/enumeration. |
 | [test_event_ordering.py](../backend/tests/test_event_ordering.py) | Actual PostgreSQL advisory-lock wait, first writer commit/rollback, safe gaps, multi-event order, independent producer exit/reader replay. |
 | [test_security_failures.py](../backend/tests/test_security_failures.py) | DB/auth/permission-query/MinIO failures, recovery, post-flush rollback, failed event insertion, malformed input, lost PUT acknowledgement, failed cleanup and interrupted stream resource release. |
-| [test_seed.py](../backend/tests/test_seed.py), [test_security_seed.py](../backend/tests/test_security_seed.py) | Fixture ownership/conflicts, preservation of manual data/passwords/history, partial failure/retry, missing/corrupt ownership and logical reset/reactivation; optional real storage/font. |
-| [test_seed_pdfs.py](../backend/tests/test_seed_pdfs.py) | Joining, ZWNJ, mixed numbers/English, logical wrapping before bidi and renderer calls without actual PDF appearance guarantees. |
+| [test_seed.py](../backend/tests/test_seed.py), [test_security_seed.py](../backend/tests/test_security_seed.py) | Fixture ownership/conflicts, preservation of manual data/passwords/history, partial failure/retry, missing/corrupt ownership and logical reset/reactivation; optional real storage. |
+| [test_seed_pdfs.py](../backend/tests/test_seed_pdfs.py) | Bundled PDF inventory, structure, title/author, Persian paragraph extraction and font-free apply CLI; appearance still needs review. |
 
 [App.test.tsx](../frontend/src/App.test.tsx) and [api.test.ts](../frontend/src/api.test.ts)
 cover UI role controls, inert HTML/source data, CSRF transport, session expiry,
@@ -277,6 +270,6 @@ unset KB_TEST_PASSWORD
 unset -f kb_pytest
 ```
 
-All Docker/build/test/font/browser examples above require runtime verification.
+All Docker/build/test/PDF/browser examples above require runtime verification.
 Failure injections exercise selected exception boundaries; they are not exhaustive
 network partition, crash, load, penetration, malware or production-security tests.

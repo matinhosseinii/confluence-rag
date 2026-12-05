@@ -1,78 +1,65 @@
-"""Pure layout regressions; rendering and logical extraction need separate review."""
+"""Bundled PDF regressions; no external fonts, storage or database."""
+from contextlib import contextmanager
+import sys
+import unicodedata
 from unittest.mock import Mock
+
 import pytest
-from app.seed.pdfs import reshape, visual_line, wrap_logical
+import pymupdf
+from pypdf import PdfReader
+
+from app.seed.dataset import PDFS
+from app.seed.runner import PDF_DIRECTORY
+from app.services.attachments import validate_pdf
 
 
-def test_persian_joining_and_zwnj():
-    joined = reshape('میروم')
-    separated = reshape('می\u200cروم')
-    assert joined != separated  # A non-joining boundary must change contextual glyphs.
-    assert any('\ufb50' <= c <= '\ufeff' for c in separated)
-    wrapped = wrap_logical('ما می\u200cرویم و می\u200cنویسیم', 12, len)
-    assert 'می\u200cرویم' in ' '.join(wrapped)
-    assert 'می\u200cنویسیم' in ' '.join(wrapped)
-    assert all(len(line) <= 12 for line in wrapped)
+def logical_text(value):
+    # Extractors may omit nonprinting joiners or introduce layout whitespace.
+    return ''.join(unicodedata.normalize('NFKC', value).replace('\u200c', '').split())
 
 
-def test_mixed_english_numbers_and_punctuation():
-    text = 'نسخه FastAPI 3.12، شناسه ۱۲۳ و 456 (آزمایش).'
-    visual = visual_line(text)
-    assert 'FastAPI' in visual and '3.12' in visual
-    assert '۱۲۳' in visual and '456' in visual
-    assert '،' in visual and '(' in visual and ')' in visual and '.' in visual
-    assert 'IPAtsaF' not in visual and '21.3' not in visual
-    assert visual != text
+def test_complete_bundled_pdf_inventory():
+    assert {path.stem for path in PDF_DIRECTORY.glob('*.pdf')} == {spec[0] for spec in PDFS}
+    assert (PDF_DIRECTORY / 'OFL.txt').is_file()
 
 
-def test_wrapping_uses_logical_text_before_bidi(monkeypatch):
-    from app.seed import pdfs
-    bidi = Mock(side_effect=lambda value, **kwargs: value[::-1])
-    monkeypatch.setattr('bidi.algorithm.get_display', bidi)
-    calls = []
-    def measure(line):
-        calls.append(line)
-        return len(line)
-    source = 'متن فارسی FastAPI 3.12 و می\u200cرویم'
-    logical = pdfs.wrap_logical(source, 14, measure)
-    assert ' '.join(logical) == source
-    assert all(len(line) <= 14 for line in logical)
-    assert 'FastAPI' in calls and '3.12' in calls
-    bidi.assert_not_called()  # Line selection must not reorder the paragraph first.
-    for line in logical:
-        pdfs.visual_line(line)
-    assert bidi.call_count == len(logical)
-    assert all(call.kwargs == {'base_dir': 'R'} for call in bidi.call_args_list)
+@pytest.mark.parametrize('spec', PDFS, ids=[spec[0] for spec in PDFS])
+def test_bundled_persian_text_and_metadata(spec):
+    slug, _, _, title, lines = spec
+    path = PDF_DIRECTORY / f'{slug}.pdf'
+    validate_pdf(str(path))
+    reader = PdfReader(path, strict=True)
+    assert not reader.is_encrypted
+    assert reader.metadata.title == title
+    assert reader.metadata.author == 'Mock KB synthetic fixtures'
+    with pymupdf.open(path) as document:
+        raw = ''.join(page.get_text() for page in document)
+    # No normalization: preserve spaces, Persian ی/ک, ZWNJ, diacritics, digits,
+    # punctuation and logical order exactly, with no duplicate visual-layer text.
+    assert raw == '\n'.join((title, *lines)) + '\n'
+    extracted = logical_text(raw)
+    # Compare every source paragraph, including the PDF-only facts and numbers;
+    # merely finding an Arabic code point would miss reversed or garbled text.
+    for text in (title, *lines):
+        assert logical_text(text) in extracted
 
 
-def test_long_tokens_fail_instead_of_splitting_joining_sequences():
-    with pytest.raises(ValueError, match='printable line width'):
-        wrap_logical('می\u200cنویسیم', 3, len)
-    assert wrap_logical('الف\n\nب', 10, len) == ['الف', '', 'ب']
-
-
-def test_renderer_uses_final_visual_lines_without_native_shaping(tmp_path, monkeypatch):
-    from app.seed.pdfs import generate_pdf
-    from reportlab.pdfbase import pdfmetrics, ttfonts
-    from reportlab.pdfgen import canvas
-    from reportlab.lib import pagesizes
-    font = tmp_path / 'operator-font.ttf'
-    font.write_bytes(b'test-only font stub')
-    registration = Mock(face=Mock(charToGlyph=range(0x110000)))
-    font_constructor = Mock(return_value=registration)
-    monkeypatch.setattr(ttfonts, 'TTFont', font_constructor)
-    monkeypatch.setattr(pdfmetrics, 'registerFont', Mock())
-    monkeypatch.setattr(pdfmetrics, 'stringWidth', lambda value, name, size: len(value) * 5)
-    monkeypatch.setattr(pagesizes, 'A4', (240, 400))
-    output = Mock()
-    monkeypatch.setattr(canvas, 'Canvas', Mock(return_value=output))
-    title = 'راهنمای فارسی'
-    lines = ('می\u200cرویم؛ FastAPI 3.12 و عدد ۱۲۳ (آزمون).',)
-    generate_pdf(tmp_path / 'review.pdf', title, lines, font)
-    font_constructor.assert_called_once_with('SeedPersian', str(font), shapable=False)
-    logical = [part for text in (title, *lines) for part in wrap_logical(
-        text, 132, lambda value: len(reshape(value)) * 5)]
-    assert [call.args[2] for call in output.drawRightString.call_args_list] == [visual_line(line) for line in logical]
-    assert all(call.args[0] == 186 and call.kwargs == {'shaping': False}
-               for call in output.drawRightString.call_args_list)
-    output.save.assert_called_once()
+def test_apply_cli_needs_no_font_or_renderer(monkeypatch, capsys):
+    from app.seed import __main__ as cli
+    monkeypatch.setattr(sys, 'argv', ['app.seed', 'apply'])
+    monkeypatch.setenv('SEED_PASSWORD', 'test-password-long-enough')
+    monkeypatch.delenv('TEST_SEED_FONT', raising=False)
+    for module in ('pymupdf', 'reportlab', 'arabic_reshaper', 'bidi'):
+        monkeypatch.setitem(sys.modules, module, None)
+    factory, client, settings = object(), object(), object()
+    monkeypatch.setattr(cli, 'get_session_factory', lambda: factory)
+    monkeypatch.setattr(cli, 'get_settings', lambda: settings)
+    @contextmanager
+    def storage():
+        yield client
+    monkeypatch.setattr(cli, 'storage', storage)
+    apply = Mock(return_value='Fixture created')
+    monkeypatch.setattr(cli, 'apply', apply)
+    cli.main()
+    apply.assert_called_once_with(factory, client, settings, 'test-password-long-enough')
+    assert capsys.readouterr().out == 'Fixture created\n'

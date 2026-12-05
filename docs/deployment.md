@@ -48,7 +48,7 @@ docker info --format '{{.ServerVersion}}'
 Docker group access grants root-level host capabilities; see Docker's
 [post-installation documentation](https://docs.docker.com/engine/install/linux-postinstall/).
 The examples below assume Docker works without sudo. Host Python/Node are not
-required. Keep SELinux enabled; font bind mounts are covered in [Demo](demo.md).
+required. Keep SELinux enabled. [Demo](demo.md) seeding uses bundled PDFs and needs no font mounts.
 If using a remote host, loopback ports are on that host; use a reviewed SSH
 tunnel rather than changing bindings to public interfaces.
 

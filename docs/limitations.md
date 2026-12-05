@@ -17,7 +17,7 @@ hierarchical group authorization, page editing/conflicts/soft deletion, private
 PDF proxy/storage, metadata-only change events/audits, durable webhook notifications, service access checks,
 Persian RTL UI, and the 8/3/4/20/5 synthetic fixture with 18 evaluation cases.
 The [testing guide](testing.md) distinguishes pure/mocked tests from PostgreSQL,
-real-storage, font-dependent and manual verification.
+real-storage, bundled-PDF and manual verification.
 
 ## Scope and deliberate simplifications
 
@@ -69,12 +69,12 @@ inspect every content stream, or prove all PDF semantics. Browser/OS PDF viewers
 remain a separate trust boundary. Parsing uses Linux resource limits rather than
 a general sandbox; a production deployment would require additional review.
 
-Persian generation explicitly shapes letters and writes visual-order glyphs.
-Visual readability and correct logical Unicode extraction are independent.
-Extraction/copy-paste can yield presentation forms, ordering changes or ZWNJ
-loss depending on font, ReportLab and consumer. Text-presence tests do not prove
-future RAG extraction fidelity. Review all PDF-only facts separately against
-the logical PDFS source before using them for retrieval evaluation.
+Seed uses bundled Persian PDFs with embedded Vazirmatn subsets and PDF ActualText
+for exact logical Unicode. No font or renderer is required at runtime. All seven
+focused PDF tests pass with PyMuPDF 1.28.2, including exact equality with PDFS
+(spaces, Persian letters, ZWNJ, diacritics and digits). Readers that ignore
+ActualText may still extract incorrect contextual glyph codes. Text-selection
+geometry follows paragraph anchors rather than individual visible glyphs.
 
 PostgreSQL and MinIO have no distributed transaction. A successful remote PUT
 or DB commit can lose its acknowledgement; the application conservatively

@@ -4,7 +4,6 @@ import hashlib
 import json
 import secrets
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 from sqlalchemy import select, text, or_, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,11 +13,11 @@ from app.db.models import (User, Group, Space, Page, Attachment, UserGroup,
 from app.services import attachments as objects
 from app.seed.dataset import (VERSION, DATASET_ID, USERS, GROUPS, SPACES, PAGES, PDFS,
                               identity, markdown)
-from app.seed.pdfs import generate_pdf
 
 MANIFEST_ACTION = 'seed.fixture.manifest.v1'
 STATE_ACTION = 'seed.fixture.state.v1'
 CONFIRM = 'RESET mock-kb-persian-v1'
+PDF_DIRECTORY = Path(__file__).parent / 'fixtures' / 'pdfs'
 MODELS = {'user': User, 'group': Group, 'space': Space, 'page': Page, 'attachment': Attachment}
 
 
@@ -191,7 +190,7 @@ def state_record(db, leaf, rows, state):
     db.add(record)
 
 
-def apply(factory, client, settings, password, font_path):
+def apply(factory, client, settings, password):
     if not password or not settings.password_min_length <= len(password) <= 1024:
         raise SeedError('SEED_PASSWORD must satisfy the configured password policy')
     attempted = []
@@ -217,58 +216,58 @@ def apply(factory, client, settings, password, font_path):
                 db.commit()
                 return 'Fixture reactivated; original passwords and retained objects preserved'
             preflight(db)
-            with TemporaryDirectory(prefix='mock-kb-seed-') as folder:
-                pdf_paths = []
-                for slug, _, _, title, lines in PDFS:
-                    path = Path(folder) / f'{slug}.pdf'
-                    generate_pdf(path, title, lines, font_path)
-                    if path.stat().st_size > settings.attachment_max_bytes:
-                        raise SeedError('Generated PDF exceeds ATTACHMENT_MAX_BYTES')
-                    objects.validate_pdf(str(path)); pdf_paths.append(path)
-                for name, role, _ in USERS:
-                    db.add(User(id=identity('user', name), username=name, role=role, is_active=True,
-                                password_hash=password_hasher.hash(password)))
-                db.add_all([Group(id=identity('group', name), name=name) for name in GROUPS]); db.flush()
-                for key, name, mode, _ in SPACES:
-                    db.add(Space(id=identity('space', key), key=key, name=name, access_mode=mode,
-                                 description='دادهٔ کاملاً ساختگی؛ Mock KB fixture v1'))
-                db.flush()
-                for name, _, groups in USERS:
-                    db.add_all([UserGroup(user_id=identity('user', name), group_id=identity('group', g)) for g in groups])
-                for key, _, _, groups in SPACES:
-                    db.add_all([SpacePermission(space_id=identity('space', key), group_id=identity('group', g)) for g in groups])
-                for spec in PAGES:
-                    slug, key, parent, restriction, title, _ = spec
-                    db.add(Page(id=identity('page', slug), space_id=identity('space', key),
-                        parent_id=identity('page', parent) if parent else None, title=title,
-                        content=markdown(spec), author_id=identity('user', 'seed-admin'),
-                        restriction_enabled=restriction is not None))
-                    db.flush()  # Parent-before-child insertion is explicit.
-                    if restriction is not None:
-                        db.add_all([PageRestriction(page_id=identity('page', slug), group_id=identity('group', g)) for g in restriction])
-                objects.ensure_private_bucket(client, settings.minio_bucket)
-                pdf_hashes = {}
-                for spec, path in zip(PDFS, pdf_paths):
-                    slug, parent, filename, *_ = spec
-                    key = secrets.token_hex(32)
-                    attempted.append(key)  # Include uncertain PUT outcomes in cleanup.
-                    size = path.stat().st_size
-                    with path.open('rb') as stream:
-                        client.put_object(settings.minio_bucket, key, stream, size,
-                            content_type='application/pdf', part_size=5*1024*1024, num_parallel_uploads=1)
-                    aid = identity('attachment', slug)
-                    db.add(Attachment(id=aid, page_id=identity('page', parent), filename=filename,
-                        object_key=key, content_type='application/pdf', size_bytes=size,
-                        uploaded_by=identity('user', 'seed-admin')))
-                    with path.open('rb') as stream:
-                        pdf_hashes[str(aid)] = hashlib.file_digest(stream, 'sha256').hexdigest()
-                db.flush()
-                rows = load(db)
-                db.add(AuditLog(id=identity('manifest', VERSION), action=MANIFEST_ACTION,
-                    resource_type='seed_fixture', resource_id=DATASET_ID,
-                    details={'version': VERSION, 'definition': digest([USERS, GROUPS, SPACES, PAGES, PDFS]), 'inventory': inventory(), 'state': 'active',
-                        'fingerprint': snapshot(db, rows), 'pdf_sha256': pdf_hashes}))
-                db.commit()
+            pdf_paths = []
+            for slug, *_ in PDFS:
+                path = PDF_DIRECTORY / f'{slug}.pdf'
+                if not path.is_file():
+                    raise SeedError(f'Bundled PDF fixture is missing: {slug}')
+                if path.stat().st_size > settings.attachment_max_bytes:
+                    raise SeedError('Bundled PDF exceeds ATTACHMENT_MAX_BYTES')
+                objects.validate_pdf(str(path)); pdf_paths.append(path)
+            for name, role, _ in USERS:
+                db.add(User(id=identity('user', name), username=name, role=role, is_active=True,
+                            password_hash=password_hasher.hash(password)))
+            db.add_all([Group(id=identity('group', name), name=name) for name in GROUPS]); db.flush()
+            for key, name, mode, _ in SPACES:
+                db.add(Space(id=identity('space', key), key=key, name=name, access_mode=mode,
+                             description='دادهٔ کاملاً ساختگی؛ Mock KB fixture v1'))
+            db.flush()
+            for name, _, groups in USERS:
+                db.add_all([UserGroup(user_id=identity('user', name), group_id=identity('group', g)) for g in groups])
+            for key, _, _, groups in SPACES:
+                db.add_all([SpacePermission(space_id=identity('space', key), group_id=identity('group', g)) for g in groups])
+            for spec in PAGES:
+                slug, key, parent, restriction, title, _ = spec
+                db.add(Page(id=identity('page', slug), space_id=identity('space', key),
+                    parent_id=identity('page', parent) if parent else None, title=title,
+                    content=markdown(spec), author_id=identity('user', 'seed-admin'),
+                    restriction_enabled=restriction is not None))
+                db.flush()  # Parent-before-child insertion is explicit.
+                if restriction is not None:
+                    db.add_all([PageRestriction(page_id=identity('page', slug), group_id=identity('group', g)) for g in restriction])
+            objects.ensure_private_bucket(client, settings.minio_bucket)
+            pdf_hashes = {}
+            for spec, path in zip(PDFS, pdf_paths):
+                slug, parent, filename, *_ = spec
+                key = secrets.token_hex(32)
+                attempted.append(key)  # Include uncertain PUT outcomes in cleanup.
+                size = path.stat().st_size
+                with path.open('rb') as stream:
+                    client.put_object(settings.minio_bucket, key, stream, size,
+                        content_type='application/pdf', part_size=5*1024*1024, num_parallel_uploads=1)
+                aid = identity('attachment', slug)
+                db.add(Attachment(id=aid, page_id=identity('page', parent), filename=filename,
+                    object_key=key, content_type='application/pdf', size_bytes=size,
+                    uploaded_by=identity('user', 'seed-admin')))
+                with path.open('rb') as stream:
+                    pdf_hashes[str(aid)] = hashlib.file_digest(stream, 'sha256').hexdigest()
+            db.flush()
+            rows = load(db)
+            db.add(AuditLog(id=identity('manifest', VERSION), action=MANIFEST_ACTION,
+                resource_type='seed_fixture', resource_id=DATASET_ID,
+                details={'version': VERSION, 'definition': digest([USERS, GROUPS, SPACES, PAGES, PDFS]), 'inventory': inventory(), 'state': 'active',
+                    'fingerprint': snapshot(db, rows), 'pdf_sha256': pdf_hashes}))
+            db.commit()
             return 'Created 8 users, 3 groups, 4 spaces, 20 pages and 5 PDF attachments'
         except Exception as exc:
             # Never delete bytes when commit acknowledgement/reconciliation is uncertain.

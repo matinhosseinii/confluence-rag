@@ -1,6 +1,5 @@
 """Seed/reset tests: disposable PostgreSQL fixture and isolated mock object store."""
 import os
-from pathlib import Path
 from uuid import uuid4
 from unittest.mock import Mock
 import pytest
@@ -8,27 +7,23 @@ from sqlalchemy import select, func, delete
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.security import verify_password, password_hasher
 from app.db.models import (User, Group, Space, Page, Attachment, UserGroup,
+                           SpacePermission, PageRestriction,
                            AuditLog, ChangeEvent, Session, now)
 from app.seed import runner
 from app.seed.dataset import USERS, GROUPS, SPACES, PAGES, PDFS, identity, DATASET_ID
-from app.seed.pdfs import generate_pdf
 from app.services.access import visible_pages
-from test_attachments import Storage, pdf
+from test_attachments import Storage
 from test_auth import PASSWORD
 
 
 @pytest.fixture
-def seeded_tools(database, monkeypatch, pdf):
-    client = Storage()
-    def make_pdf(path, title, lines, font):
-        Path(path).write_bytes(pdf)  # API tests use a known-valid PDF; real RTL generation is separately tested.
-    monkeypatch.setattr(runner, 'generate_pdf', make_pdf)
-    return database[0], client, database[1]
+def seeded_tools(database):
+    return database[0], Storage(), database[1]
 
 
 def apply(tools, password=PASSWORD):
     factory, client, settings = tools
-    return runner.apply(factory, client, settings, password, 'test-only-font-path')
+    return runner.apply(factory, client, settings, password)
 
 
 def test_inventory_idempotency_and_authentication(seeded_tools, client):
@@ -59,6 +54,47 @@ def test_inventory_idempotency_and_authentication(seeded_tools, client):
     assert response.status_code == 200
     assert response.json()['role'] == 'viewer'
     assert len(store.objects) == 5
+
+
+def test_bundled_attachments_and_permissions_survive_reapply(seeded_tools, monkeypatch, tmp_path):
+    # The real apply path uses the shipped files, even with no renderer installed.
+    import sys
+    for module in ('pymupdf', 'reportlab', 'arabic_reshaper', 'bidi'):
+        monkeypatch.setitem(sys.modules, module, None)
+    monkeypatch.delenv('TEST_SEED_FONT', raising=False)
+    factory, store, _ = seeded_tools
+    apply(seeded_tools)
+    def permissions(db):
+        return {
+            'spaces': {(row.space_id, row.group_id) for row in db.scalars(select(SpacePermission))},
+            'pages': {(row.page_id, row.group_id) for row in db.scalars(select(PageRestriction))},
+        }
+    with factory() as db:
+        before = permissions(db)
+        assert before == {
+            'spaces': {(identity('space', key), identity('group', group))
+                       for key, _, _, groups in SPACES for group in groups},
+            'pages': {(identity('page', slug), identity('group', group))
+                      for slug, _, _, groups, _, _ in PAGES for group in (groups or ())},
+        }
+        for slug, parent, filename, *_ in PDFS:
+            attachment = db.get(Attachment, identity('attachment', slug))
+            content = (runner.PDF_DIRECTORY / f'{slug}.pdf').read_bytes()
+            assert attachment.page_id == identity('page', parent)
+            assert attachment.filename == filename
+            assert attachment.content_type == 'application/pdf'
+            assert attachment.uploaded_by == identity('user', 'seed-admin')
+            assert attachment.size_bytes == len(content)
+            assert store.objects[attachment.object_key] == content
+    original = dict(store.objects)
+    # Existing installations keep their recorded objects, independently of
+    # which PDF bytes were originally generated or bundled on that installation.
+    monkeypatch.setattr(runner, 'PDF_DIRECTORY', tmp_path / 'absent-fixtures')
+    assert 'already present' in apply(seeded_tools)
+    assert store.objects == original
+    assert store.put_calls == len(PDFS)
+    with factory() as db:
+        assert permissions(db) == before
 
 
 @pytest.mark.parametrize('password', ['', 'short', 'x' * 1025])
@@ -212,24 +248,6 @@ def test_database_failure_cleans_uploaded_objects(seeded_tools, monkeypatch):
         assert not any(runner.load(db).values())
 
 
-def test_real_persian_pdf_generation(tmp_path):
-    from pypdf import PdfReader
-    from app.services.attachments import validate_pdf
-    font = os.environ.get('TEST_SEED_FONT')
-    if not font:
-        pytest.skip('Provide openly licensed Persian TTF via TEST_SEED_FONT for real RTL generation')
-    for slug, _, _, title, lines in PDFS:
-        path = tmp_path / f'{slug}.pdf'
-        generate_pdf(path, title, lines, font)
-        validate_pdf(str(path))
-        reader = PdfReader(path, strict=True)
-        assert len(reader.pages) >= 1
-        extracted = ''.join(p.extract_text() for p in reader.pages)
-        # Presentation glyphs may extract as Arabic presentation forms; this is
-        # only a text-presence check, NOT proof of logical Unicode extraction.
-        assert any('\u0600' <= c <= '\u06ff' or '\ufb50' <= c <= '\ufeff' for c in extracted)
-
-
 def test_reset_revokes_sessions_and_emits_tombstones(seeded_tools, client):
     from datetime import timedelta
     from app.core.security import token_hash
@@ -306,22 +324,21 @@ def test_seed_with_real_disposable_minio(database, monkeypatch):
     from types import SimpleNamespace
     from test_attachment_storage import MinioTestSettings
     from app.services import attachments as objects
-    font = os.environ.get('TEST_SEED_FONT')
-    if os.environ.get('TEST_DISPOSABLE_MINIO') != 'yes' or not font:
-        pytest.skip('Requires TEST_DISPOSABLE_MINIO=yes, TEST_SEED_FONT and disposable MINIO_*')
+    if os.environ.get('TEST_DISPOSABLE_MINIO') != 'yes':
+        pytest.skip('Requires TEST_DISPOSABLE_MINIO=yes and disposable MINIO_*')
     monkeypatch.setattr(objects, 'get_settings', MinioTestSettings)
     bucket = 'mock-kb-seed-test-' + uuid4().hex
     settings = SimpleNamespace(password_min_length=12, attachment_max_bytes=10485760, minio_bucket=bucket)
     with objects.storage() as client:
         client.make_bucket(bucket)  # Collision errors abort before taking ownership.
         try:
-            assert 'Created 8' in runner.apply(database[0], client, settings, PASSWORD, font)
-            assert 'already present' in runner.apply(database[0], client, settings, PASSWORD, font)
+            assert 'Created 8' in runner.apply(database[0], client, settings, PASSWORD)
+            assert 'already present' in runner.apply(database[0], client, settings, PASSWORD)
             with database[0]() as db:
                 root, _, rows = runner.ownership(db)
                 runner.check_objects(client, bucket, root, rows)
             assert 'retired' in runner.reset(database[0], runner.CONFIRM)
-            assert 'reactivated' in runner.apply(database[0], client, settings, PASSWORD, font)
+            assert 'reactivated' in runner.apply(database[0], client, settings, PASSWORD)
         finally:
             # Only this test's freshly created random bucket, never configured development bucket.
             for obj in client.list_objects(bucket, recursive=True):

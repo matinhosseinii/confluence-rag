@@ -1,0 +1,2 @@
+# Optional developer tooling only; not installed by the application image.
+PyMuPDF==1.28.2
