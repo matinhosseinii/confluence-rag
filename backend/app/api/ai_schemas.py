@@ -46,7 +46,7 @@ class Citation(BaseModel):
 
 class TurnResponse(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    status: Literal['complete', 'partial', 'conflicting_evidence', 'insufficient_evidence', 'clarification']
+    status: Literal['answered', 'partial', 'conflicting_evidence', 'insufficient_evidence', 'clarification']
     answer: str = Field(max_length=200000)
     generation_source: Literal['llm', 'system']
     citations: list[Citation] = Field(max_length=100)

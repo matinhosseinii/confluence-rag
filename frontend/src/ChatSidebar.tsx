@@ -1,10 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Api, ApiError, ignored, message } from './api';
-import type { ChatHistory, ChatMessage, Citation, Conversation } from './types';
+import type { AnswerStatus, ChatHistory, ChatMessage, Citation, Conversation } from './types';
 
 type Retry = { conversationId: string; question: string; key: string };
-const statusText: Record<string, string> = {
-  complete: 'پاسخ کامل', partial: 'پاسخ جزئی', conflicting_evidence: 'منابع متعارض',
+const statusText: Record<AnswerStatus, string> = {
+  answered: 'پاسخ کامل', partial: 'پاسخ جزئی', conflicting_evidence: 'منابع متعارض',
   insufficient_evidence: 'شواهد کافی نیست', clarification: 'نیاز به روشن‌سازی',
 };
 
