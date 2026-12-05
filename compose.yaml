@@ -37,7 +37,7 @@ x-backend-environment: &backend-environment
   RAG_IDENTITY_JWT_SECRET: ${RAG_IDENTITY_JWT_SECRET:-}
   RAG_IDENTITY_JWT_ISSUER: ${RAG_IDENTITY_JWT_ISSUER:-mock-kb}
   RAG_IDENTITY_JWT_AUDIENCE: ${RAG_IDENTITY_JWT_AUDIENCE:-rag-api}
-
+  SEED_PASSWORD: ${SEED_PASSWORD:-}
 services:
   db:
     image: postgres:17-alpine
